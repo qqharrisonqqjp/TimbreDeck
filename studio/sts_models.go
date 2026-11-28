@@ -39,14 +39,8 @@ var stsCatalogue = []stsModel{
 // A single configured asset root is shared by the desktop UI and the AI
 // entrypoint. Per-request paths and executable names are not accepted.
 func stsAssets() string {
-	if root := os.Getenv("TIMBREDECK_STS_ASSETS"); filepath.IsAbs(root) {
-		return filepath.Clean(root)
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(filepath.Dir(exe), "..", "sts-models")
+	root, _ := applicationAssets("sts", "TIMBREDECK_STS_ASSETS")
+	return root
 }
 
 func stsPython(root string) string {

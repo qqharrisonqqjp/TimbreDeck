@@ -132,7 +132,7 @@ async function main() {
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
     if (output) await quick.locator(".training-options").screenshot({path:path.join(output,"training-settings-narrow.png"),animations:"disabled"});
     await Promise.all([page.waitForResponse(r=>r.url().endsWith("/datasets/auto") && r.status()===202),run.click()]);
-    assert.deepEqual(requests[0].body.training,{name:"Browser setup",epochs:4,batch:1});
+    assert.deepEqual(requests[0].body.training,{name:"Browser setup",epochs:4,batch:1,variant:"v2Pro"});
     console.log("PASS: 390px layout, invalid value refocus and exact quick-training POST");
 
     await page.setViewportSize({width:1280,height:670});

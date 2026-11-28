@@ -1,6 +1,8 @@
 "use strict";
 const datasetMax = 24, datasetSeconds = 180;
 const datasetLanguages = Object.fromEntries(Object.entries(referenceLanguages).filter(([key]) => key !== "auto"));
+const trainingVersions = {v2Pro:"GPT-SoVITS v2Pro", v5dev:"GPT-SoVITS V5 Dev", v5turbo:"GPT-SoVITS V5 Turbo"};
+let trainingVariant = "v2Pro";
 const trainingInputs = {
   epochs: { label:"訓練輪數", initial:8, max:100, tip:"整份資料重複訓練的次數（1–100）。輪數越多通常越久，小資料集也較易過度擬合。" },
   batch: { label:"批次大小", initial:2, max:8, tip:"每批處理的片段數（1–8）。批次較大通常用更多 GPU 顯存；也受可用訓練片段數限制。" },
@@ -115,7 +117,7 @@ async function loadDatasetHistory(mark = renderID) {
     const cases = (items || []).filter((item) => /^[a-f0-9]{32}$/.test(item.id || ""));
     element.replaceChildren(...(cases.length ? cases.map((item) => box("actions",
       hint(item.speaker + " · " + item.count + " 段有台詞" + (item.pending ? " · "+item.pending+" 段待校對" : "") + (item.skipped ? " · 已跳過 "+item.skipped+" 段" : "")),
-      el("a", { className: "linkbtn", href: "/api/datasets/auto/" + item.id + "/download", download: "" }, "下載資料集"),
+      exportFile("下載資料集","/api/datasets/auto/"+item.id+"/download","訓練集_共用_"+item.id.slice(0,8),".zip"),
       btn("匯入手動專案", async () => {
         if (discardTrainingChanges()) await selectImportedProject(await api("datasets/auto/"+item.id+"/project","POST",{}));
       }),
@@ -191,7 +193,7 @@ function trainingSettings(scope, ui, placeholder) {
     field("微調模型名稱",name),
     box("training-option-numbers",...numbers.map(number=>number.field)),
     box("training-guidance",
-      box("training-guidance-header",el("h3",{},"建議起點 · GPT-SoVITS v2Pro"),
+      box("training-guidance-header",el("h3",{},"建議起點 · "+trainingVersions[trainingVariant]),
         btn("還原預設數值", () => {
           for (const {key,initial,input} of numbers) { delete value[key]; input.value=initial; }
         }, {className:"training-reset"})),
@@ -217,7 +219,7 @@ function toggleTrainingSettings(scope, ui, open) {
 function requestedTrainingSettings(scope, ui) {
   const options = $(scope+"-training-options");
   const invalid = options.querySelector("input[type=number]:invalid");
-  if (!invalid) return {...ui.settings};
+  if (!invalid) return {...ui.settings,variant:trainingVariant};
   if (options.hidden) toggleTrainingSettings(scope, ui, true);
   invalid.reportValidity();
   return null;
@@ -280,7 +282,11 @@ async function training() {
   const chooser=box("segmented",
     btn("快速訓練",()=>activateTrainingView("quick"),{id:"training-view-quick"}),
     btn("手動校對",()=>activateTrainingView("manual"),{id:"training-view-manual"}));
-  $("work").replaceChildren(chooser,quick,manual,card("訓練結果",el("div",{id:"training-runs"})));
+  const target=select(trainingVersions,trainingVariant,value=>{trainingVariant=value;training().catch(notice)},"training-variant");
+  target.disabled=jobActive(currentJob)||datasetState.submitting;
+  $("work").replaceChildren(box("training-variant-header",chooser,field("訓練模型",target)),quick,manual,
+    hint("資料集可共用；特徵及微調權重按版本生成。Dev／Turbo 權重不可混用，V5 需對應底模。"),
+    card("訓練結果",el("div",{id:"training-runs"})));
   activateTrainingView(trainingState.view || (reviewRead("selected")?"manual":"quick"));
   drawDatasetFiles();
   loadDatasetHistory(mark);
@@ -307,8 +313,8 @@ async function loadTrainingRuns(mark = renderID) {
       el("strong",{},r.name), hint([new Date(r.created).toLocaleString("zh-HK"),states[r.status] || r.status,
         r.epochs+" 輪 · 批次 "+r.batch,r.error].filter(Boolean).join(" · ")),
       box("actions",
-        ...(r.dataset ? [el("a",{className:"linkbtn",href:"/api/training-runs/"+r.id+"/dataset",download:""},"下載訓練資料集 ZIP")] : []),
-        ...(r.modelId ? [el("a",{className:"linkbtn",href:"/api/trained-models/"+r.modelId+"/download",download:""},"下載微調模型 ZIP")] : []),
+        ...(r.dataset ? [exportFile("下載訓練資料集 ZIP","/api/training-runs/"+r.id+"/dataset","訓練集_"+(r.variant||"v2Pro")+"_"+r.id.slice(0,8),".zip")] : []),
+        ...(r.modelId ? [exportFile("下載微調模型 ZIP","/api/trained-models/"+r.modelId+"/download","微調模型_"+(r.variant||"v2Pro")+"_"+exportPart(r.name,"權重"),".zip")] : []),
         ...(r.project ? [btn("開啟校對專案",async()=>{
           if (!discardTrainingChanges()) return;
           const project=(await api("training")).find(p=>p.id===r.project);
@@ -382,7 +388,8 @@ function drawManualTraining() {
     btn("匯出校對後資料集",async()=>{
       const saved=await storeTraining(project);
       drawManualTraining();
-      const a=el("a",{href:"/api/training/"+saved.id+"/dataset",download:""});a.click();
+      const name=chooseExportName("訓練集_"+trainingVariant+"_"+saved.id.slice(0,8),".zip");
+      if(name)downloadNamed("/api/training/"+saved.id+"/dataset",name);
     },{id:"training-export"})),settings.options,summary,
     box("actions review-conflict",btn("另存草稿副本",copyReview),btn("載入已儲存版本",reloadReview)));
   bar.querySelector(".review-conflict").hidden=!reviewDraft.conflict;

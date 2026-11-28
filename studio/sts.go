@@ -46,8 +46,8 @@ func (s *stsPreview) close(err error) {
 
 func (s *studio) startSTS(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Source, Reference, Model, Replace string
-		Streaming                         bool
+		Source, Reference, Model, Replace, AudioName string
+		Streaming                                    bool
 	}
 	if !decode(w, r, &body) {
 		return
@@ -100,7 +100,7 @@ func (s *studio) startSTS(w http.ResponseWriter, r *http.Request) {
 	ack, j, _ := s.reserveLocked(entry.ID, "sts")
 	preview := newSTSPreview(j.ID)
 	s.sts = preview
-	q := request{Engine: entry.ID, Variant: variant, Mode: "voice-convert", SourceSpeech: body.Source, Reference: body.Reference, Speed: 1, STSStreaming: body.Streaming}
+	q := request{AudioName: namePart(body.AudioName, "", 52), Engine: entry.ID, Variant: variant, Mode: "voice-convert", SourceSpeech: body.Source, Reference: body.Reference, Speed: 1, STSStreaming: body.Streaming}
 	go func() {
 		ctx, cancel := context.WithTimeout(ack, 10*time.Minute)
 		defer cancel()

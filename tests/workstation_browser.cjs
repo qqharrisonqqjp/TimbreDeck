@@ -17,6 +17,8 @@ const fixture = {
   },
 };
 let job=null, trainingWrites=0;
+const voices=[{id:id("f"),name:"Synthetic role",reference:id("d",64),seconds:8,language:"en"}];
+const tuned=[{id:id("6"),name:"DEV QA",variant:"v5dev"},{id:id("7"),name:"Turbo QA",variant:"v5turbo"}];
 const records=[{id:id("a"),created:"2026-11-28T01:00:00Z",seconds:8,sampleRate:16000,audioAvailable:true,input:{engine:cosy,text:"Synthetic output",mode:"cross"}}];
 let project={id:id("b"),name:"Synthetic review",revision:1,clips:[{id:id("c"),reference:id("d",64),sourceName:"synthetic.wav",startMs:0,endMs:1000,language:"en",transcript:"Saved transcript",use:"pending"}]};
 const mime={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8",".svg":"image/svg+xml"};
@@ -43,6 +45,8 @@ for(let i=0;i<samples;i++)wav.writeInt16LE(Math.floor(Math.sin(i*Math.PI/20)*500
     await page.route("**/*",async r=>{
       const u=new URL(r.request().url()), key=u.pathname;
       if(u.origin!==origin)return r.abort();
+      if(key==="/api/profiles")return r.fulfill({json:voices});
+      if(key==="/api/trained-models")return r.fulfill({json:tuned});
       if(key==="/api/history")return r.fulfill({json:records});
       if(key.startsWith("/api/history/"))return r.fulfill({json:records.find(row=>row.id===key.split("/").pop())});
       if(key==="/api/job")return r.fulfill({json:job});
@@ -74,6 +78,9 @@ for(let i=0;i<samples;i++)wav.writeInt16LE(Math.floor(Math.sin(i*Math.PI/20)*500
       assert.equal(await engine.isVisible(),false);
       assert.equal(await page.locator("#title").innerText(),"訓練素材");
       assert.equal(await page.getByRole("button",{name:"一鍵生成及訓練"}).isVisible(),true);
+      const versions=page.locator("#training-variant");
+      assert.deepEqual(await versions.locator("option").evaluateAll(xs=>xs.map(x=>x.value)),["v2Pro","v5dev","v5turbo"]);
+      await versions.selectOption("v5dev");
     }
     await side("語音合成").click();
     assert.match(await engine.innerText(),baseline?/GPT-SoVITS/:/CosyVoice/);
@@ -85,6 +92,13 @@ for(let i=0;i<samples;i++)wav.writeInt16LE(Math.floor(Math.sin(i*Math.PI/20)*500
 
     await side("輸出歷史").click();
     await page.locator("#work audio").first().waitFor();
+    if(!baseline){
+      const picked=page.waitForEvent("dialog");
+      const trigger=page.getByRole("button",{name:"匯出 WAV",exact:true}).first().click();
+      const dlg=await picked;
+      assert.match(dlg.defaultValue(),/TTS_Synthetic output\.wav$/);
+      await dlg.dismiss();await trigger;
+    }
     const previous=await page.locator("#work audio").first().elementHandle();
     await page.locator("#work details summary").first().click();
     await previous.evaluate(a=>a.play());
@@ -137,14 +151,23 @@ for(let i=0;i<samples;i++)wav.writeInt16LE(Math.floor(Math.sin(i*Math.PI/20)*500
       await page.getByRole("button",{name:"匯入微調模型 ZIP"}).waitFor();
       for(const model of ["v5turbo","v5dev"]){
         await selector.selectOption(model);
-        assert.equal(await page.getByRole("button",{name:"匯入微調模型 ZIP"}).count(),0);
-        assert.equal(await page.locator("#trained-model").count(),0);
+        assert.equal(await page.getByRole("button",{name:"匯入微調模型 ZIP"}).count(),1);
+        assert.deepEqual(await page.locator("#trained-model option").evaluateAll(xs=>xs.map(x=>x.value)),["",model==="v5dev"?id("6"):id("7")]);
         const target=await page.evaluate(()=>selectedTTS("gpt-sovits",d(),engines[draft.engine],selectedMode(engines[draft.engine],d().mode)));
         assert.deepEqual([target.variant,target.modelProject],[model,""]);
       }
       await selector.selectOption("v2Pro");
       await page.getByRole("button",{name:"匯入微調模型 ZIP"}).waitFor();
-      console.log("PASS: both V5 variants hide fine-tuning and keep v2Pro controls intact");
+      console.log("PASS: both V5 variants expose only matching tuned weights");
+    }
+    if(!baseline){
+      await side("流式 STS").click();
+      const role=page.locator("#sts-role");
+      await role.selectOption(voices[0].id);
+      assert.equal(await page.locator('#work audio').first().getAttribute("src"),"/api/reference/"+voices[0].reference);
+      await side("設定").click();
+      await page.getByRole("button",{name:"打包輸出並清理"}).waitFor();
+      console.log("PASS: STS role picker, named export prompt and archive settings entry");
     }
     await page.setViewportSize({width:390,height:844});
     if(!baseline){

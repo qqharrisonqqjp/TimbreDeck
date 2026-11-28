@@ -73,7 +73,9 @@ func (s *studio) audioParts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", "attachment; filename=TimbreDeck-Parts-"+key+".zip")
+	var item recording
+	_ = readJSON(s.path("outputs", key, "record.json"), &item)
+	attachExport(w, r, item.exportStem(), ".zip")
 	http.ServeFile(w, r, name)
 }
 

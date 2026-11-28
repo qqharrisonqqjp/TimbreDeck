@@ -39,52 +39,24 @@ func regular(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular()
 }
-func existsDirectory(path string) bool { info, err := os.Stat(path); return err == nil && info.IsDir() }
-
 func resolve(root, override string) (layout, error) {
-	out := layout{Root: root}
-	switch {
-	case regular(filepath.Join(root, "source", "local-active.txt")):
-		out.Stage = filepath.Join(root, "source")
-		out.Tools = filepath.Join(out.Stage, "tools")
-	case regular(filepath.Join(root, "Start.exe")):
-		out.Stage = root
-		out.Tools = filepath.Join(root, "tools")
-	default:
-		out.Stage = filepath.Join(root, "asr-update")
-		out.Tools = filepath.Join(out.Stage, "src", "tools")
-	}
-	out.Studio = filepath.Join(out.Stage, "Start.exe")
-	alt := filepath.Join(out.Stage, "Start-STS.exe")
-	if regular(filepath.Join(out.Stage, "sts-active.txt")) && regular(alt) {
-		out.Studio = alt
-	}
-	out.Data = override
-	if out.Data == "" {
-		if out.Stage == root {
-			out.Data = filepath.Join(root, "StudioData")
-		} else {
-			out.Data = filepath.Join(root, "acceptance-80ebf58", "more", "release", "StudioData")
-		}
+	out := layout{Root: root, Stage: root, Studio: filepath.Join(root, "Start.exe"),
+		Tools: filepath.Join(root, "tools"), Data: filepath.Join(root, "StudioData")}
+	if override != "" {
+		out.Data = override
 	}
 	if !filepath.IsAbs(out.Data) {
 		return out, errors.New("TD_STUDIO_DATA requires an absolute path")
 	}
-	choose := func(name string, paths ...string) string {
-		if override := os.Getenv(name); override != "" && filepath.IsAbs(override) {
-			return override
+	asset := func(name, kind string) string {
+		if value := os.Getenv(name); value != "" && filepath.IsAbs(value) {
+			return filepath.Clean(value)
 		}
-		for _, p := range paths {
-			if existsDirectory(p) {
-				return p
-			}
-		}
-		return paths[len(paths)-1]
+		return filepath.Join(root, "assets", kind)
 	}
-	assets := filepath.Join(out.Stage, "assets")
-	out.ASRAssets = choose("TIMBREDECK_ASR_ASSETS", filepath.Join(root, "asr-update", "assets"), filepath.Join(root, "assets", "asr"), assets)
-	out.CleanAssets = choose("TIMBREDECK_CLEAN_ASSETS", filepath.Join(root, "noise-update", "assets"), filepath.Join(root, "assets", "clean"), assets)
-	out.STSAssets = choose("TIMBREDECK_STS_ASSETS", filepath.Join(root, "sts-models"), filepath.Join(root, "assets", "sts"))
+	out.ASRAssets = asset("TIMBREDECK_ASR_ASSETS", "asr")
+	out.CleanAssets = asset("TIMBREDECK_CLEAN_ASSETS", "clean")
+	out.STSAssets = asset("TIMBREDECK_STS_ASSETS", "sts")
 	return out, nil
 }
 func sessionURL(data string) string {

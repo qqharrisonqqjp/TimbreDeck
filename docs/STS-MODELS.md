@@ -16,7 +16,7 @@ Seed-VC Tiny 即時模式呼叫鎖定上游的 `real-time-gui.py` 內 `custom_in
 
 ## 本機套件結構與重驗
 
-預設套件位於 `D:\TimbreDeck\sts-models`（由啟動檔上一層的 `sts-models` 解析），可用絕對路徑環境變數 `TIMBREDECK_STS_ASSETS` 覆寫。現有安裝的 Qwen Python 3.11 / Torch 2.8 + cu128 作為基礎，依賴放在套件下的 `deps311`、`deps-x-vc`（X-VC 的 Transformers 4.44.2 / Tokenizers 0.19.1），不改 Qwen 本身。模型只在本地執行；未註冊的模型顯示「未就緒」。
+預設套件位於 `D:\TimbreDeck\assets\sts`（位於工作室啟動檔旁的 `assets\sts`），可用絕對路徑環境變數 `TIMBREDECK_STS_ASSETS` 覆寫。現有安裝的 Qwen Python 3.11 / Torch 2.8 + cu128 作為基礎，依賴放在套件下的 `deps311`、`deps-x-vc`（X-VC 的 Transformers 4.44.2 / Tokenizers 0.19.1），不改 Qwen 本身。模型只在本地執行；未註冊的模型顯示「未就緒」。
 
 - `tools/fetch_sts_weights.py`：從鎖定的公開版本下載，核對 SHA-256 或 Git blob ID。MeanVC 2 額外需官方 [MeanVC 2 checkpoint 指引](https://github.com/ASLP-lab/MeanVC2/blob/13acf84c1bf135ea5edad9c245b345289b06b33e/initialization.py) 的 fine-tune 權重及由 [Microsoft WavLM-Large](https://github.com/microsoft/unilm/tree/master/wavlm) 抽取的 cfg，放到 `weights/meanvc2-extra`。
 - `tests/sts_models_bench.py`：要求 CUDA、測一次冷啟動、至少一次熱推論，驗證 PCM 同下載 WAV 的音訊位元完全相同。

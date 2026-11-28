@@ -130,7 +130,7 @@ func TestCleanReferencesAndHistory(t *testing.T) {
 		}
 		return os.WriteFile(task.Output, want, 0600)
 	}
-	j := postCleanFixture(t, s, cleanRequest{requested, "both", 125}, runner)
+	j := postCleanFixture(t, s, cleanRequest{References: requested, Mode: "both", GapMS: 125}, runner)
 	awaitClean(t, h, j.ID, "done")
 	task := <-tasks
 	var order []string
@@ -183,7 +183,7 @@ func TestCleanCancelAndPartialResults(t *testing.T) {
 		// Even a worker that writes a valid result before cancel may not publish it.
 		return nil
 	}
-	request := cleanRequest{refs[:1], "denoise", 0}
+	request := cleanRequest{References: refs[:1], Mode: "denoise", GapMS: 0}
 	j := postCleanFixture(t, s, request, runner)
 	select {
 	case <-started:
@@ -214,13 +214,13 @@ func TestCleanCancelAndPartialResults(t *testing.T) {
 func TestCleanRequestLimits(t *testing.T) {
 	s, h, refs, _, _ := setupClean(t)
 	for _, req := range []cleanRequest{
-		{nil, "both", 0},
-		{refs, "unknown", 0},
-		{refs, "both", -1},
-		{refs, "both", cleanGapLimit + 1},
-		{slices.Repeat(refs[:1], cleanClipLimit+1), "both", 0},
-		{[]string{"../audio.wav"}, "both", 0},
-		{[]string{strings.Repeat("0", 64)}, "both", 0},
+		{References: nil, Mode: "both", GapMS: 0},
+		{References: refs, Mode: "unknown", GapMS: 0},
+		{References: refs, Mode: "both", GapMS: -1},
+		{References: refs, Mode: "both", GapMS: cleanGapLimit + 1},
+		{References: slices.Repeat(refs[:1], cleanClipLimit+1), Mode: "both", GapMS: 0},
+		{References: []string{"../audio.wav"}, Mode: "both", GapMS: 0},
+		{References: []string{strings.Repeat("0", 64)}, Mode: "both", GapMS: 0},
 	} {
 		b, _ := json.Marshal(req)
 		cleanCall(t, h, "POST", "/api/clean", b, 422)
@@ -233,11 +233,11 @@ func TestCleanRequestLimits(t *testing.T) {
 	if err := os.WriteFile(s.path("voices", longKey+".wav"), cleanFixtureWAV(91*cleanSampleRate), 0600); err != nil {
 		t.Fatal(err)
 	}
-	b, _ := json.Marshal(cleanRequest{[]string{longKey, longKey}, "denoise", 0})
+	b, _ := json.Marshal(cleanRequest{References: []string{longKey, longKey}, Mode: "denoise", GapMS: 0})
 	cleanCall(t, h, "POST", "/api/clean", b, 422)
 	if err := os.Remove(filepath.Join(os.Getenv("TIMBREDECK_CLEAN_ASSETS"), "HP2_all_vocals.pth")); err != nil {
 		t.Fatal(err)
 	}
-	b, _ = json.Marshal(cleanRequest{refs, "uvr", 0})
+	b, _ = json.Marshal(cleanRequest{References: refs, Mode: "uvr", GapMS: 0})
 	cleanCall(t, h, "POST", "/api/clean", b, 409)
 }

@@ -28,3 +28,10 @@ __pycache__/
 *.flac
 *.ogg
 !/docs/examples/2B/reference.wav
+
+/StudioData/
+/assets/
+/AI-Inbox/
+/AI-Exports/
+/maintenance/
+/TimbreDeck-AI.exe

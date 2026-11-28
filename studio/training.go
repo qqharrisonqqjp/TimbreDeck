@@ -41,6 +41,16 @@ type trainingProject struct {
 
 const gptTrainingSourceRevision = "d7c2210da8c013e81a94bfc7b811a477c99fd506"
 
+func trainingRevision(variant string) string {
+	if variant == "v2Pro" {
+		return gptTrainingSourceRevision
+	}
+	if gptV5(variant) {
+		return "e91506f1fba265e1841617c3042a1573206a7351"
+	}
+	return ""
+}
+
 type trainedModel struct {
 	Engine         string `json:"engine"`
 	Model          string `json:"model"`
@@ -73,13 +83,14 @@ func (s *studio) loadTrainedModel(projectID string) (trainedModel, error) {
 	if !s.managedPath(model.GPT) || !s.managedPath(model.SoVITS) || !installedFile(model.GPT) || !installedFile(model.SoVITS) {
 		return model, errors.New("微調模型缺少配對的權重。")
 	}
-	return model, nil
+	return model, verifyV5Header(model.Model, model.SoVITS)
 }
 
 func (s *studio) trainedModels(w http.ResponseWriter, _ *http.Request) {
 	type choice struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
+		ID      string `json:"id"`
+		Name    string `json:"name"`
+		Variant string `json:"variant"`
 	}
 	choices := []choice{}
 	for _, dir := range []string{"training", "finetunes"} {
@@ -102,7 +113,7 @@ func (s *studio) trainedModels(w http.ResponseWriter, _ *http.Request) {
 				if name == "" {
 					name = "微調模型 " + key[:8]
 				}
-				choices = append(choices, choice{ID: key, Name: name})
+				choices = append(choices, choice{ID: key, Name: name, Variant: model.Model})
 			}
 		}
 	}
@@ -408,9 +419,9 @@ func (s *studio) trainingDataset(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, err.Error())
 		return
 	}
-	name := "TimbreDeck-" + project.ID + ".zip"
+	name := "訓練集_共用_" + project.ID[:8] + ".zip"
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", "attachment; filename="+name)
+	attachExport(w, r, strings.TrimSuffix(name, ".zip"), ".zip")
 	http.ServeContent(w, r, name, time.Time{}, f)
 }
 

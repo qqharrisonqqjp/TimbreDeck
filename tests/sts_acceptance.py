@@ -3,15 +3,15 @@ from pathlib import Path
 import array, hashlib, io, json, os, re, shutil, subprocess, time, urllib.request, wave
 from concurrent.futures import ThreadPoolExecutor
 
-base=Path(r"D:/TimbreDeck");out=base/"validation-sts";out.mkdir(exist_ok=True)
+base=Path(os.environ.get("TD_TEST_INSTALLATION", str(Path(__file__).resolve().parents[2])));out=Path(os.environ["TD_TEST_OUTPUT"]);out.mkdir(parents=True,exist_ok=True)
 work=out/("studio-"+str(time.time_ns()));(work/"config").mkdir(parents=True)
-shutil.copy2(base/"acceptance-80ebf58/more/release/StudioData/config/engines.json",work/"config/engines.json")
+shutil.copy2(base/"StudioData/config/engines.json",work/"config/engines.json")
 source=out/"source-synthetic.wav";speaker=out/"voice-synthetic.wav"
 for f,voice,words in [
     (source,"awb","May the Force be with you. I can follow this track with a short pause. The stars look brighter in the sky tonight. Listen to the last sentence and compare the voice."),
     (speaker,"slt","This local reference voice is a synthetic test fixture.")]:
     subprocess.run(["ffmpeg","-v","error","-nostdin","-y","-f","lavfi","-i",f"flite=voice={voice}:text={words}","-ar","32000","-ac","1","-c:a","pcm_s16le",str(f)],check=True)
-exe=base/"source/Start-STS-test.exe"
+exe=base/"Start.exe"
 p=subprocess.Popen([exe,"-no-browser","-data",work],stdout=subprocess.PIPE,encoding="utf8",env=dict(os.environ,PYTHONDONTWRITEBYTECODE="1",OMP_NUM_THREADS="4"))
 try:
     url=p.stdout.readline().strip().split()[-1];assert re.fullmatch(r"http://127\.0\.0\.1:\d+",url)

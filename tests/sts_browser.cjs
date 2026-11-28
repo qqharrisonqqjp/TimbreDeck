@@ -1,11 +1,11 @@
 // Exercises the STS workspace on the configured Windows host, including warm CLI.
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=require('node:child_process'),rl=require('node:readline'),assert=require('node:assert/strict'),crypto=require('node:crypto');
-const root=path.join(__dirname,'../..'),ev=path.join(root,'validation-sts');
+const root=path.resolve(process.env.TD_TEST_INSTALLATION||path.join(__dirname,'../..')),ev=path.resolve(process.env.TD_TEST_OUTPUT);
 const links=path.join(os.homedir(),'AppData/Local/ms-playwright/.links'),pw=fs.readdirSync(links).map(x=>fs.readFileSync(path.join(links,x),'utf8').trim()).find(p=>p.endsWith('playwright-core')&&fs.existsSync(p));
-const exe=path.join(root,'source/Start-STS-test.exe');
+const exe=path.join(root,'Start.exe');
 const source=path.join(ev,'may-the-force-source.wav'),target=path.join(ev,'voice-synthetic.wav');
 const data=fs.mkdtempSync(path.join(ev,'browser-'));fs.mkdirSync(path.join(data,'config'));
-fs.copyFileSync(path.join(root,'acceptance-80ebf58/more/release/StudioData/config/engines.json'),path.join(data,'config','engines.json'));
+fs.copyFileSync(path.join(root,'StudioData/config/engines.json'),path.join(data,'config','engines.json'));
 cp.execFileSync('ffmpeg',['-nostdin','-v','error','-y','-f','lavfi','-i','flite=voice=awb:text=May the Force be with you.','-ar','32000','-c:a','pcm_s16le',source]);
 (async()=>{let browser;const server=cp.spawn(exe,['-data',data,'-no-browser'],{windowsHide:true,env:{...process.env,OMP_NUM_THREADS:"4",PYTHONDONTWRITEBYTECODE:"1"},stdio:['ignore','pipe','pipe']});
 try{
@@ -21,10 +21,10 @@ try{
  await page.getByText(/開始串流試聽 · 首段/).waitFor({timeout:200000});
  const receipt=await page.locator('#sts-audio-status').textContent();
  const audio=await page.evaluate(()=>globalThis.__stsAudible);assert.ok(audio.length&&audio.every(x=>x.duration>0&&x.context==="running"));
- const download=page.getByRole('link',{name:'下載完整 WAV',exact:true});await download.waitFor({timeout:120000});
- const rel=await download.getAttribute("href"),coldId=rel.split('/').pop().split('?')[0];
+ const download=page.getByRole('button',{name:'下載完整 WAV',exact:true});await download.waitFor({timeout:120000});
+ const coldId=(await(await fetch(url+"/api/job")).json()).id;
  const out=path.join(ev,'browser-may-the-force.wav');
- const downloaded=page.waitForEvent('download');await download.click();await(await downloaded).saveAs(out);
+ const downloaded=page.waitForEvent('download');page.once('dialog',d=>d.accept());await download.click();await(await downloaded).saveAs(out);
  await page.screenshot({path:path.join(ev,'sts-workbench.png')});
  const py=path.join(process.env.APPDATA,'uv/python/cpython-3.11-windows-x86_64-none/python.exe');
  const a=await new Promise((res,rej)=>cp.execFile(py,['-B','-X','utf8',path.join(root,'source/tools/td_agent.py'),'--url',url,'sts','--source',source,'--reference',target,'--output-dir',ev],{encoding:'utf8',timeout:120000},(err,stdout,stderr)=>err?rej(Error(stdout+stderr)):res(JSON.parse(stdout))));

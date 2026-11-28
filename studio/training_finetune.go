@@ -30,16 +30,36 @@ type finetuneArchive struct {
 }
 
 func checkTrainedModel(model trainedModel) error {
-	if model.Engine != "gpt-sovits" || model.Model != "v2Pro" || model.SourceRevision != gptTrainingSourceRevision ||
+	if model.Engine != "gpt-sovits" || trainingRevision(model.Model) == "" || model.SourceRevision != trainingRevision(model.Model) ||
 		!filepath.IsLocal(model.GPT) || !filepath.IsLocal(model.SoVITS) ||
 		filepath.Ext(model.GPT) != ".ckpt" || filepath.Ext(model.SoVITS) != ".pth" {
-		return errors.New("微調模型與此工作室的 GPT-SoVITS v2Pro 不相容。")
+		return errors.New("微調模型與此工作室的 GPT-SoVITS 版本不相容。")
+	}
+	return nil
+}
+
+func verifyV5Header(variant, name string) error {
+	if !gptV5(variant) {
+		return nil
+	}
+	f, err := cleanOpen(name)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	var head [2]byte
+	expected := map[string]string{"v5dev": "07", "v5turbo": "08"}[variant]
+	if _, err := io.ReadFull(f, head[:]); err != nil || string(head[:]) != expected {
+		return errors.New("SoVITS LoRA 權重與 V5 版本不符。")
 	}
 	return nil
 }
 
 func (s *studio) registerTrainedModel(ctx context.Context, model trainedModel, gpt, sovits string) (string, error) {
 	if err := checkTrainedModel(model); err != nil {
+		return "", err
+	}
+	if err := verifyV5Header(model.Model, sovits); err != nil {
 		return "", err
 	}
 	root := s.path("finetunes")
@@ -146,7 +166,7 @@ func (s *studio) importTrainedModel(w http.ResponseWriter, r *http.Request) {
 		fail(w, 422, err.Error())
 		return
 	}
-	send(w, 201, map[string]string{"id": key, "name": model.Name})
+	send(w, 201, map[string]string{"id": key, "name": model.Name, "variant": model.Model})
 }
 
 func (s *studio) restoreTrainedModel(ctx context.Context, path, name string) (string, trainedModel, error) {
@@ -165,7 +185,7 @@ func (s *studio) restoreTrainedModel(ctx context.Context, path, name string) (st
 	}
 	if meta.Format != "timbredeck-finetune-v1" || meta.GPT != gptWeight || meta.SoVITS != sovitsWeight ||
 		checkTrainedModel(meta.trainedModel) != nil || len(meta.SHA256) != 2 {
-		return "", meta.trainedModel, errors.New("模型 ZIP 不是相容的 GPT-SoVITS v2Pro 配對權重。")
+		return "", meta.trainedModel, errors.New("模型 ZIP 不是相容的 GPT-SoVITS 配對權重。")
 	}
 	if name == "" {
 		name = strings.TrimSpace(meta.Name)
@@ -195,7 +215,7 @@ func (s *studio) restoreTrainedModel(ctx context.Context, path, name string) (st
 		}
 	}
 	outGPT, outSoVITS := filepath.Join(stage, "verified.ckpt"), filepath.Join(stage, "verified.pth")
-	if err := s.sanitizeWeights(ctx, stage, gpt, sovits, outGPT, outSoVITS); err != nil {
+	if err := s.sanitizeWeightsFor(ctx, stage, meta.Model, gpt, sovits, outGPT, outSoVITS); err != nil {
 		return "", meta.trainedModel, err
 	}
 	key, err := s.registerTrainedModel(ctx, meta.trainedModel, outGPT, outSoVITS)
@@ -203,6 +223,10 @@ func (s *studio) restoreTrainedModel(ctx context.Context, path, name string) (st
 }
 
 func (s *studio) sanitizeWeights(ctx context.Context, stage string, paths ...string) error {
+	return s.sanitizeWeightsFor(ctx, stage, "v2Pro", paths...)
+}
+
+func (s *studio) sanitizeWeightsFor(ctx context.Context, stage, model string, paths ...string) error {
 	src, err := assets.ReadFile("checkpoint_verify.py")
 	if err != nil {
 		return err
@@ -211,13 +235,16 @@ func (s *studio) sanitizeWeights(ctx context.Context, stage string, paths ...str
 	if err != nil {
 		return err
 	}
-	for _, engine := range []string{"gpt-sovits", "cosyvoice3"} {
-		root := s.inspectSelected(engine, settings).Path
+	roots := []string{s.inspectSelected("gpt-sovits", settings).Path, s.inspectSelected("cosyvoice3", settings).Path}
+	if gptV5(model) {
+		roots = append([]string{settings[gptV5Link]}, roots...)
+	}
+	for _, root := range roots {
 		python := filepath.Join(root, "runtime", "python.exe")
 		if root == "" || !installedFile(python) {
 			continue
 		}
-		cmd := exec.CommandContext(ctx, python, append([]string{"-c", string(src)}, paths...)...)
+		cmd := exec.CommandContext(ctx, python, append(append([]string{"-c", string(src)}, paths...), model)...)
 		cmd.Dir = stage
 		cmd.Env = append(synthesisEnv(cmd, s.path("cache"), root), "CUDA_VISIBLE_DEVICES=-1")
 		out, err := cmd.CombinedOutput()
@@ -289,7 +316,7 @@ func (s *studio) serveTrainingZIP(w http.ResponseWriter, r *http.Request, path, 
 	}
 	defer f.Close()
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", "attachment; filename="+name)
+	attachExport(w, r, strings.TrimSuffix(name, ".zip"), ".zip")
 	http.ServeContent(w, r, name, time.Time{}, f)
 }
 
@@ -301,7 +328,7 @@ func (s *studio) downloadTrainedModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := s.path("finetunes", key, "model.zip")
-	name := "TimbreDeck-v2Pro-" + key + ".zip"
+	name := "微調模型_" + model.Model + "_" + namePart(model.Name, key[:8], 46) + ".zip"
 	if installedFile(path) {
 		s.serveTrainingZIP(w, r, path, name)
 		return
@@ -326,6 +353,6 @@ func (s *studio) downloadTrainedModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", "attachment; filename="+name)
+	attachExport(w, r, strings.TrimSuffix(name, ".zip"), ".zip")
 	http.ServeContent(w, r, name, time.Time{}, f)
 }

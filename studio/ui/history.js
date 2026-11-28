@@ -40,6 +40,33 @@ function outputDetails(record) {
     hint(record.verifiedCuda ? "已核對波形及主模型："+record.verifiedCuda : "未有完整 CUDA 作業證據"));
 }
 
+function exportPart(value, fallback="", cap=48) {
+  return Array.from(String(value||"").trim().replace(/[<>:"/\\|?*\p{Cc}\p{Cf}]/gu,"_")).slice(0,cap).join("").replace(/^[ ._]+|[ ._]+$/g,"")||fallback;
+}
+function outputExportName(x) {
+  const input=x.input||{};
+  return [exportPart(x.fineTuneName||x.model||input.variant||engineName(input.engine),"未知模型",32),
+    exportPart(input.audioName||x.voiceName||input.speaker,"參考錄音",24),historySTS(x)?"STS":"TTS",
+    exportPart(input.text,"",44)].filter(Boolean).join("_");
+}
+function chooseExportName(suggestion,ext) {
+  const given=window.prompt("請確認下載檔案名稱（副檔名 "+ext+"）",suggestion+ext);
+  if(given===null)return null;
+  return (exportPart(given.trim().replace(new RegExp(ext.replace(".","\\.")+"$","i"),""),suggestion,112))+ext;
+}
+function downloadNamed(href,name) {
+  const url=new URL(href,location.href);
+  url.searchParams.set("name",name);
+  const a=el("a",{href:url.href,download:name});
+  document.body.append(a);a.click();a.remove();
+}
+function exportFile(label,href,suggestion,ext) {
+  return btn(label,()=>{
+    const name=chooseExportName(suggestion,ext);
+    if(name)downloadNamed(href,name);
+  },{className:"linkbtn"});
+}
+
 function outputCard(x, redraw) {
   const input = x.input || {};
   const date = new Date(x.created);
@@ -51,7 +78,7 @@ function outputCard(x, redraw) {
   if (validKey && x.audioAvailable) {
     items.push(el("audio",{controls:true,preload:"none",src:wavURL}),
       btn("放到作業島試聽",()=>playInDock(x)),
-      el("a",{className:"linkbtn",href:wavURL+"?download=1",download:""},"匯出 WAV"),
+      exportFile("匯出 WAV",wavURL+"?download=1",outputExportName(x),".wav"),
       btn(historySelection.has(x.id) ? "取消比較" : "加入比較",()=>{
         if (historySelection.has(x.id)) historySelection.delete(x.id);
         else {
@@ -70,8 +97,8 @@ function outputCard(x, redraw) {
       }));
   }
   if (validKey && x.partsAvailable) {
-    items.push(el("a",{className:"linkbtn",href:wavURL+"/parts",download:""},
-      x.parts>0 ? "下載 "+x.parts+" 段 WAV（ZIP）":"下載分段 WAV（ZIP）"));
+    items.push(exportFile(x.parts>0 ? "下載 "+x.parts+" 段 WAV（ZIP）":"下載分段 WAV（ZIP）",
+      wavURL+"/parts",outputExportName(x),".zip"));
   }
   return card(title,el("p",{className:"meta"},
     [(Number.isNaN(date.getTime())?"日期未記錄":date.toLocaleString("zh-HK")),

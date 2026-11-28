@@ -1,11 +1,11 @@
 // Runs only on the configured Windows acceptance machine.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),cp=require('node:child_process'),rl=require('node:readline'),assert=require('node:assert/strict');
-const root=path.join(__dirname,'../..'), out=path.join(root,'validation-next');
+const root=path.resolve(process.env.TD_TEST_INSTALLATION||path.join(__dirname,'../..')), out=path.resolve(process.env.TD_TEST_OUTPUT);
 const links=path.join(os.homedir(),'AppData/Local/ms-playwright/.links'), pw=fs.readdirSync(links).map(k=>fs.readFileSync(path.join(links,k),'utf8').trim()).find(p=>p.endsWith('playwright-core')&&fs.existsSync(p));
 (async()=>{const rw=fs.mkdtempSync(path.join(out,'browser-')),config=path.join(rw,'config');
-fs.mkdirSync(config);fs.copyFileSync(path.join(root,'acceptance-80ebf58/more/release/StudioData/config/engines.json'),path.join(config,'engines.json'));
+fs.mkdirSync(config);fs.copyFileSync(path.join(root,'StudioData/config/engines.json'),path.join(config,'engines.json'));
 const fixture=path.join(out,'fixture.m4a');
-const child=cp.spawn(path.join(root,'source/Start.exe'),['-no-browser','-data',rw],{windowsHide:true,stdio:['ignore','pipe','pipe'],env:{...process.env,TIMBREDECK_ASR_ASSETS:path.join(root,'asr-update/assets'),TIMBREDECK_CLEAN_ASSETS:path.join(root,'noise-update/assets'),PYTHONDONTWRITEBYTECODE:'1',OMP_NUM_THREADS:'4'}});
+const child=cp.spawn(path.join(root,'Start.exe'),['-no-browser','-data',rw],{windowsHide:true,stdio:['ignore','pipe','pipe'],env:{...process.env,TIMBREDECK_ASR_ASSETS:path.join(root,'assets/asr'),TIMBREDECK_CLEAN_ASSETS:path.join(root,'assets/clean'),PYTHONDONTWRITEBYTECODE:'1',OMP_NUM_THREADS:'4'}});
 let b;
 try{const url=await new Promise((res,rej)=>{rl.createInterface({input:child.stdout}).once('line',l=>res(l.trim().split(/\s+/).pop()));child.once('exit',c=>rej(Error('Start '+c)))});
  b=await require(pw).chromium.launch({headless:true,chromiumSandbox:true,args:['--autoplay-policy=no-user-gesture-required']});
@@ -21,7 +21,7 @@ try{const url=await new Promise((res,rej)=>{rl.createInterface({input:child.stdo
   await action('聲音庫');await page.getByRole('button',{name:'新增角色',exact:true}).click();
   const body=page.locator('#work');
   const name=body.getByRole('textbox',{name:'名稱',exact:true});await name.fill('本機測試角色');
-  await body.locator('input[accept=".png,.jpg,.jpeg"]').setInputFiles(path.join(root,'asr-update/verification/desktop.png'));
+  await body.locator('input[accept=".png,.jpg,.jpeg"]').setInputFiles(path.resolve(process.env.TD_TEST_AVATAR));
   await body.locator('img.avatar').waitFor();await body.getByRole('button',{name:'儲存角色',exact:true}).click();
   await page.getByRole('heading',{name:'本機測試角色',exact:true}).waitFor();
   await page.waitForFunction(()=>document.querySelector('#work img.avatar')?.naturalWidth===160);

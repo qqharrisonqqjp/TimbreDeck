@@ -20,10 +20,11 @@ from urllib.parse import urlsplit
 import zipfile
 
 
-DEFAULT_DATA = Path("D:/TimbreDeck/acceptance-80ebf58/more/release/StudioData")
-DEFAULT_OUTPUT = Path("D:/TimbreDeck/AI-Exports")
-START_COMMAND = "D:/TimbreDeck/Start-TimbreDeck-AI.cmd"
-AUTOSTART_EXE = Path("D:/TimbreDeck/TimbreDeck-AI.exe")
+INSTALL_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_DATA = INSTALL_ROOT / "StudioData"
+DEFAULT_OUTPUT = INSTALL_ROOT / "AI-Exports"
+START_COMMAND = str(INSTALL_ROOT / "Open-TimbreDeck.cmd")
+AUTOSTART_EXE = INSTALL_ROOT / "TimbreDeck-AI.exe"
 API_VERSION = 1
 INSTANCE_HEADER = "X-TimbreDeck-Agent-Instance"
 ENGINE_IDS = ("gpt-sovits", "cosyvoice3", "voxcpm2", "indextts2", "qwen3-tts")
@@ -436,8 +437,8 @@ def manage_resident(client, args):
             variant = available[0]
         if variant not in available:
             raise AgentError("usage", "Specify one installed TTS variant from capabilities.")
-        if project and (engine != "gpt-sovits" or variant != "v2Pro"):
-            raise AgentError("usage", "Fine-tuned weights require GPT-SoVITS v2Pro.")
+        if project and engine != "gpt-sovits":
+            raise AgentError("usage", "Fine-tuned weights require GPT-SoVITS and a matching variant.")
     if state.get("id"):
         if (state.get("kind"), state.get("engine"), state.get("variant"), state.get("modelProject")) == (
                 args.kind, engine, variant, project):
@@ -586,8 +587,6 @@ def synthesize(client, args):
         raise AgentError("usage", "The reference transcript cannot exceed 10,000 characters.")
     if args.model_project is not None and args.engine != "gpt-sovits":
         raise AgentError("usage", "--model-project is supported only for GPT-SoVITS.")
-    if args.model_project is not None and args.variant in ("v5turbo", "v5dev"):
-        raise AgentError("usage", "GPT-SoVITS V5 uses base models only; fine-tuned v2Pro weights are incompatible.")
     voice_id = optional_id(args.voice_id, "Voice ID")
     project = optional_id(args.model_project, "Model project ID")
     if args.variant and ((mode.get("variant") and mode["variant"] != args.variant) or

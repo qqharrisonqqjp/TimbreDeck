@@ -119,7 +119,7 @@ func (s *studio) startAutoDatasetWith(w http.ResponseWriter, r *http.Request, re
 			return
 		}
 		var err error
-		trainer, err = s.getTrainingRuntime()
+		trainer, err = s.getTrainingRuntime(q.Training.Variant)
 		if err != nil {
 			fail(w, 422, err.Error())
 			return
@@ -135,7 +135,7 @@ func (s *studio) startAutoDatasetWith(w http.ResponseWriter, r *http.Request, re
 		fail(w, 409, "已有作業進行中。")
 		return
 	}
-	inputs, frames, err := s.cleanInputs(cleanRequest{q.References, "denoise", 0})
+	inputs, frames, err := s.cleanInputs(cleanRequest{References: q.References, Mode: "denoise"})
 	if err != nil {
 		fail(w, 422, err.Error())
 		return
@@ -788,9 +788,9 @@ func (s *studio) downloadAutoDataset(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	name := "TimbreDeck-Dataset-" + key + ".zip"
+	name := "訓練集_共用_" + key[:8] + ".zip"
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", "attachment; filename="+name)
+	attachExport(w, r, strings.TrimSuffix(name, ".zip"), ".zip")
 	http.ServeContent(w, r, name, st.ModTime(), f)
 }
 

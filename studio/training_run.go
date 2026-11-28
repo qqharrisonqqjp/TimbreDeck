@@ -18,6 +18,7 @@ import (
 )
 
 type trainingOptions struct {
+	Variant         string `json:"variant,omitempty"`
 	Name            string `json:"name"`
 	Epochs          int    `json:"epochs"`
 	Batch           int    `json:"batch"`
@@ -26,6 +27,12 @@ type trainingOptions struct {
 
 func (o *trainingOptions) validate() error {
 	o.Name = strings.TrimSpace(o.Name)
+	if o.Variant == "" {
+		o.Variant = "v2Pro"
+	}
+	if trainingRevision(o.Variant) == "" {
+		return errors.New("請指定支援訓練的 GPT-SoVITS 版本。")
+	}
 	if o.Epochs == 0 {
 		o.Epochs = 8
 	}
@@ -40,14 +47,25 @@ func (o *trainingOptions) validate() error {
 
 type trainingRuntime struct{ root, weights string }
 
-func (s *studio) getTrainingRuntime() (trainingRuntime, error) {
+func (s *studio) getTrainingRuntime(variant string) (trainingRuntime, error) {
 	var runtime trainingRuntime
 	paths, err := s.paths()
 	if err != nil {
 		return runtime, err
 	}
 	installation := s.inspectSelected("gpt-sovits", paths)
-	runtime = trainingRuntime{installation.variantPaths["v2Pro"], installation.modelPaths["v2Pro"]}
+	runtime = trainingRuntime{installation.variantPaths[variant], installation.modelPaths[variant]}
+	if gptV5(variant) {
+		base := "GPT_SoVITS/pretrained_models/"
+		if runtime.root == "" || runtime.weights == "" ||
+			len(missingFiles(runtime.root, []string{"runtime/python.exe", "GPT_SoVITS/s1_train.py", "GPT_SoVITS/s2_train_v3_lora.py",
+				"GPT_SoVITS/configs/s2.json", "GPT_SoVITS/prepare_datasets/1-get-text.py",
+				"GPT_SoVITS/prepare_datasets/2-get-hubert-wav32k.py", "GPT_SoVITS/prepare_datasets/3-get-semantic.py"})) != 0 ||
+			len(missingFiles(runtime.weights, []string{base + "s1v3.ckpt", base + "gsv-v5-pretrained/s2G" + variant + ".pth"})) != 0 {
+			return runtime, fmt.Errorf("請連接有訓練工具和基礎權重的 GPT-SoVITS %s。", variant)
+		}
+		return runtime, nil
+	}
 	if runtime.root == "" || runtime.weights == "" ||
 		len(missingFiles(runtime.root, []string{"runtime/python.exe", "GPT_SoVITS/s1_train.py", "GPT_SoVITS/s2_train.py",
 			"GPT_SoVITS/prepare_datasets/1-get-text.py", "GPT_SoVITS/prepare_datasets/2-get-hubert-wav32k.py",
@@ -69,6 +87,7 @@ func (s *studio) releaseForTraining(w http.ResponseWriter, confirmed string) boo
 }
 
 type trainingRun struct {
+	Variant string    `json:"variant,omitempty"`
 	ID      string    `json:"id"`
 	Project string    `json:"project"`
 	Name    string    `json:"name"`
@@ -105,7 +124,7 @@ func (s *studio) startTraining(w http.ResponseWriter, r *http.Request) {
 		fail(w, 422, err.Error())
 		return
 	}
-	runtime, err := s.getTrainingRuntime()
+	runtime, err := s.getTrainingRuntime(q.Options.Variant)
 	if err != nil {
 		fail(w, 422, err.Error())
 		return
@@ -158,7 +177,7 @@ func (s *studio) trainProject(ctx context.Context, key string, project trainingP
 		return err
 	}
 	record := trainingRun{ID: key, Project: project.ID, Name: options.Name, Created: time.Now().UTC(),
-		Status: "running", Epochs: options.Epochs, Batch: options.Batch}
+		Status: "running", Variant: options.Variant, Epochs: options.Epochs, Batch: options.Batch}
 	marker := filepath.Join(dir, "record.json")
 	defer func() {
 		record.Status = "done"
@@ -203,7 +222,7 @@ func (s *studio) trainProject(ctx context.Context, key string, project trainingP
 	run := filepath.Join(stage, "run")
 	s.detail("正在擷取語音特徵（文字、HuBERT、語者、語義）…")
 	if err = s.runTrainer(ctx, runtime, stage, "prepare_gpt_dataset.py", log,
-		runtime.root, filepath.Join(stage, "dataset"), features, "--gpu", "0", "--models", runtime.weights); err != nil {
+		runtime.root, filepath.Join(stage, "dataset"), features, "--gpu", "0", "--models", runtime.weights, "--variant", options.Variant); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -212,7 +231,7 @@ func (s *studio) trainProject(ctx context.Context, key string, project trainingP
 	s.detail(fmt.Sprintf("正在 GPU 微調 GPT 與 SoVITS（%d 輪，批次 %d）…", options.Epochs, options.Batch))
 	if err = s.runTrainer(ctx, runtime, stage, "train_gpt_model.py", log,
 		runtime.root, features, run, "--gpu", "0", "--models", runtime.weights,
-		"--epochs", strconv.Itoa(options.Epochs), "--batch", strconv.Itoa(options.Batch)); err != nil {
+		"--variant", options.Variant, "--epochs", strconv.Itoa(options.Epochs), "--batch", strconv.Itoa(options.Batch)); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -224,6 +243,9 @@ func (s *studio) trainProject(ctx context.Context, key string, project trainingP
 	}
 	if err = checkTrainedModel(model); err != nil {
 		return err
+	}
+	if model.Model != options.Variant {
+		return errors.New("訓練權重版本與選擇不符。")
 	}
 	model.Name = options.Name
 	s.detail("正在封裝與登記微調模型…")
@@ -335,5 +357,10 @@ func (s *studio) trainingRunDataset(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.serveTrainingZIP(w, r, s.path("training-runs", key, "dataset.zip"), "TimbreDeck-dataset-"+key+".zip")
+	var record trainingRun
+	if readJSON(s.path("training-runs", key, "record.json"), &record) != nil || record.ID != key {
+		http.NotFound(w, r)
+		return
+	}
+	s.serveTrainingZIP(w, r, s.path("training-runs", key, "dataset.zip"), "訓練集_"+preferred(record.Variant, "v2Pro")+"_"+key[:8]+".zip")
 }

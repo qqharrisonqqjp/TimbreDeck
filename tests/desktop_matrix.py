@@ -3,22 +3,21 @@ from pathlib import Path
 from array import array
 import hashlib, io, json, os, shutil, subprocess, sys, time, urllib.request, wave
 
-root = Path(__file__).resolve().parents[2]
-base = root / "acceptance-80ebf58"
-out = root / "validation-next"
+root = Path(os.environ.get("TD_TEST_INSTALLATION", str(Path(__file__).resolve().parents[2])))
+out = Path(os.environ["TD_TEST_OUTPUT"])
 out.mkdir(exist_ok=True)
 work = out / f"studio-{time.time_ns()}"
 (work / "config").mkdir(parents=True)
-shutil.copyfile(base / "more/release/StudioData/config/engines.json", work / "config/engines.json")
-wav = root / "asr-update/verification/1.wav"
+shutil.copyfile(root / "StudioData/config/engines.json", work / "config/engines.json")
+wav = Path(os.environ["TD_TEST_ENGLISH_WAV"])
 media = out / "fixture.m4a"
 subprocess.run(["ffmpeg", "-y", "-v", "error", "-nostdin", "-i", wav, media], check=True)
-env = dict(os.environ, TIMBREDECK_ASR_ASSETS=str(root / "asr-update/assets"),
-           TIMBREDECK_CLEAN_ASSETS=str(root / "noise-update/assets"), PYTHONUTF8="1",
+env = dict(os.environ, TIMBREDECK_ASR_ASSETS=str(root / "assets/asr"),
+           TIMBREDECK_CLEAN_ASSETS=str(root / "assets/clean"), PYTHONUTF8="1",
            HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", PYTHONDONTWRITEBYTECODE="1", OMP_NUM_THREADS="4")
-p = subprocess.Popen([root / "source/Start.exe", "-no-browser", "-data", work], env=env,
+p = subprocess.Popen([root / "Start.exe", "-no-browser", "-data", work], env=env,
                      stdout=subprocess.PIPE, encoding="utf-8")
-report = {"tests": [],"exe_sha":hashlib.sha256((root/"source/Start.exe").read_bytes()).hexdigest(),"isolated_data":str(work)}
+report = {"tests": [],"exe_sha":hashlib.sha256((root/"Start.exe").read_bytes()).hexdigest(),"isolated_data":str(work)}
 def put():
     (out / ("additional-asr.json" if "--additional" in sys.argv else "desktop-matrix.json")).write_text(json.dumps(report, ensure_ascii=False, indent=2), "utf8")
 try:
@@ -45,7 +44,7 @@ try:
         report["tests"].append(r);print(name,r["elapsed_seconds"],r["text"],flush=True);put()
     if "--additional" in sys.argv:
         # Independent local Cantonese synthetic sample, not the user's reference.
-        sample=root/"asr-update/worker-tests/synthetic-cantonese.wav"
+        sample=Path(os.environ["TD_TEST_CANTONESE_WAV"])
         yue=api("reference",sample.read_bytes())["id"]
         report["yue"]={}
         for name in ("qwen3-asr-0.6b","sensevoice-onnx"):

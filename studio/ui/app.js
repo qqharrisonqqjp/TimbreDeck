@@ -190,13 +190,12 @@ function useVoice(voice) {
   draft.reference = voice.reference;
   draft.referenceName = voice.name;
 }
-function selectedTrainedModel(settings) {
-  if (settings.modelVoice === (draft.voiceId || "")) return settings.modelProject || "";
-  const key = selectedVoice()?.modelProject;
-  return trainedModels.some(m => m.id === key) ? key : "";
+function selectedTrainedModel(settings, variant = "v2Pro") {
+  const key = settings.modelVoice === (draft.voiceId || "") ? settings.modelProject : selectedVoice()?.modelProject;
+  return trainedModels.some(m => m.id === key && (m.variant || "v2Pro") === variant) ? key : "";
 }
-function modelOptions(base, selected) {
-  const models = { "": base, ...Object.fromEntries(trainedModels.map((model) => [model.id, model.name])) };
+function modelOptions(base, selected, variant = "v2Pro") {
+  const models = { "": base, ...Object.fromEntries(trainedModels.filter(m=>(m.variant||"v2Pro")===variant).map((model) => [model.id, model.name])) };
   if (selected && !models[selected]) models[selected] = "找不到已選模型";
   return models;
 }
@@ -474,6 +473,7 @@ async function startClean() {
   try {
     currentJob = await api("clean", "POST", {
       references: cleanQueue.map(({ id }) => id),
+      audioName: cleanQueue[0]?.name?.replace(/\.[^./]+$/,"")+(cleanQueue.length>1?"_合併"+cleanQueue.length+"段":""),
       mode: cleanMode,
       gapMs: cleanGapValue(),
     });
@@ -493,13 +493,13 @@ async function loadCleanHistory(mark = renderID) {
     const rows = await api("clean/history");
     if (!live()) return;
     const files = (rows || []).filter((row) => typeof row.id === "string" && /^[a-f0-9]{32}$/.test(row.id));
-    history.replaceChildren(...(files.length ? files.map(({ id, mode, count, seconds }) =>
+    history.replaceChildren(...(files.length ? files.map(({ id, mode, count, seconds, audioName }) =>
       el("article", { className: "clean-result" },
         el("h3", {}, cleanModes[mode] || "清理完成"),
         hint(count + " 段 · " + Number(seconds).toFixed(1) + " 秒"),
         box("history-actions",
           el("audio", { controls: true, preload: "none", src: cleanAudioURL(id), "aria-label": "試聽清理結果 " + id.slice(0, 8) }),
-          el("a", { className: "linkbtn", href: cleanAudioURL(id) + "?download=1", download: "" }, "匯出 WAV"),
+          exportFile("匯出 WAV",cleanAudioURL(id)+"?download=1","去除雜聲_"+exportPart(cleanModes[mode]||mode,"清理")+"_"+exportPart(audioName,"錄音"),".wav"),
         ),
       ),
     ) : [hint("完成清理後，可在這裏試聽和下載 WAV。")]));
@@ -756,7 +756,7 @@ function gptVariant(settings, engine) {
 }
 function selectedTTS(k, settings, engine, mode){
   const variant=k==="gpt-sovits"?gptVariant(settings,engine):mode.variant||engine.variants[0];
-  return {engine:k,variant,modelProject:k==="gpt-sovits"&&variant==="v2Pro"?selectedTrainedModel(settings):""};
+  return {engine:k,variant,modelProject:k==="gpt-sovits"?selectedTrainedModel(settings,variant):""};
 }
 function residentName(p){
   const project=trainedModels.find(m=>m.id===p.modelProject)?.name;
@@ -894,10 +894,10 @@ function synthesis() {
       [v,variantName(v)+(engine.availableVariants?.includes(v)?"":"（未就緒）")])),gptModel,
       v=>{update("variant",v);render();},"gpt-variant")));
   }
-  if (gptModel === "v2Pro") {
-    const selected = selectedTrainedModel(settings);
+  if (gptModel) {
+    const selected = selectedTrainedModel(settings,gptModel);
     right.push(
-      field("GPT-SoVITS 模型", select(modelOptions("v2Pro 基礎模型", selected), selected, (id) => {
+      field("GPT-SoVITS 模型", select(modelOptions(variantName(gptModel)+" 基礎模型", selected, gptModel), selected, (id) => {
         settings.modelVoice = draft.voiceId || "";
         update("modelProject", id);
         render();
@@ -1092,6 +1092,7 @@ async function submit(preview) {
     ...(mode.transcript ? { transcript: speakerASR(k, s).text } : {}),
     instruction: mode.instruction || mode.style ? s.instructions?.[mode.id] ?? s.instruction ?? "" : "",
     reference: mode.reference ? draft.reference || "" : "",
+    audioName: mode.reference ? selectedVoice()?.name || draft.referenceName?.replace(/\.[^./]+$/,"") || "" : "",
     voiceId: mode.reference ? draft.voiceId || "" : "",
     language: engine.languageOptions?.includes(s.language) ? s.language : engine.languageOptions?.[0] || "yue",
     ...(k === "gpt-sovits" && mode.reference ? { refLang: speakerASR(k, s).language } : {}),
@@ -1106,7 +1107,7 @@ async function submit(preview) {
   if (mode.variant) payload.variant = mode.variant;
   if (k === "gpt-sovits") {
     payload.variant = gptVariant(s,engine);
-    if(payload.variant==="v2Pro") payload.modelProject = selectedTrainedModel(s);
+    payload.modelProject = selectedTrainedModel(s,payload.variant);
     payload.useBaseModel = !payload.modelProject;
   }
   if (mode.speaker) payload.speaker = s.speaker || engine.speakers[0];
@@ -1338,10 +1339,10 @@ function models() {
     installed.then((items) => {
         files.replaceChildren(...items.filter((item) => item.variant === variant).map((item) =>
           box("stack",
-            hint([item.version || item.id, item.provider, item.source === "bundle" ? "原整合包" : ""]
+            hint([item.version || item.id, item.provider, item.source === "bundle" ? "原整合包" : item.source === "external-v5" ? "已連接 · 只移除本版本權重" : item.source === "external-read-only" ? "現用外部權重 · 驗收版唯讀" : ""]
               .filter(Boolean).join(" · ")),
-            box("actions", btn("刪除模型", async () => {
-              if (!window.confirm("刪除 " + variantName(variant) + " 模型權重？錄音及生成紀錄會保留。")) return;
+            item.source === "external-read-only" ? null : box("actions", btn("刪除模型", async () => {
+              if (!window.confirm("刪除 " + variantName(variant) + " 模型權重？錄音及生成紀錄會保留。"+(item.source==="external-v5"?"\n只會刪除這個檔案：\n"+item.path:""))) return;
               await api("installed-models/" + k + "/" + encodeURIComponent(variant) + "/" + item.id
                 + "?source=" + item.source, "DELETE");
               await refreshAssets("已刪除模型權重，錄音及紀錄已保留。");
@@ -1401,14 +1402,14 @@ function models() {
           await refreshAssets("已解除 V5 連接；原始資料夾同 v2Pro 都保留。");
         })]:[]))));
   }
-  if (k === "gpt-sovits" && gptVariant(d(),engine) === "v2Pro") {
+  if (k === "gpt-sovits") {
     trained.push(card(
       "微調模型",
       btn("訓練角色模型", () => setTab("training")),
       btn("匯入微調模型 ZIP", () => showModelImport()),
-      ...(trainedModels.length ? trainedModels.map((model) => box("stack", hint(model.name),
+      ...(trainedModels.length ? trainedModels.map((model) => box("stack", hint(model.name+" · "+variantName(model.variant||"v2Pro")),
         box("actions",
-        el("a",{className:"linkbtn",href:"/api/trained-models/"+model.id+"/download",download:""},"下載 ZIP"),
+        exportFile("下載 ZIP","/api/trained-models/"+model.id+"/download","微調模型_"+(model.variant||"v2Pro")+"_"+exportPart(model.name,"權重"),".zip"),
         btn("改名",async()=>{
           const name = window.prompt("微調模型名稱",model.name);
           if (name?.trim() && name.trim()!==model.name) {
@@ -1444,7 +1445,7 @@ async function storageSettings() {
     btn("重新偵測模型",async()=>{asrOptions=await api("asr/models");render()}));
   $("work").replaceChildren(choice,about,hint("正在讀取錄音…"));
   try {
-    const [unused, outputs] = await Promise.all([api("unused-recordings"), api("history")]);
+    const [unused, outputs, exports] = await Promise.all([api("unused-recordings"), api("history"), api("archives")]);
     if (mark !== renderID) return;
     const refresh = async (message) => {
       if (panel() === "storage") {
@@ -1480,7 +1481,22 @@ async function storageSettings() {
         })),
       )) : [hint("沒有已生成的錄音。")]),
     );
-    $("work").replaceChildren(choice,about,box("grid", reference, generated));
+    const archive=card("一鍵打包及清理",
+      hint("封存生成 WAV、分段 ZIP、去噪輸出和已製作的訓練集。ZIP 先寫到本機並逐檔校驗，再移除已封存的原檔；參考音、草稿、角色和微調權重不動。封存仍佔磁碟空間，可移往其他磁碟。"),
+      btn("打包輸出並清理",async()=>{
+        const plan=await api("archives/plan");
+        if(!plan.count){notice("沒有可封存的檔案。");return;}
+        const name=chooseExportName("TimbreDeck_輸出封存_"+new Date().toISOString().slice(0,10),".zip");
+        if(!name || !window.confirm("確認封存 "+plan.count+" 個檔案（"+(plan.bytes/1048576).toFixed(1)+" MiB）？校驗後會移除這些原檔。"))return;
+        const ack=await api("archives","POST",{name,token:plan.token});
+        currentJob=ack;showJob();
+        await waitForJob(ack,{timeout:45*60*1000});
+        downloadNamed("/api/archives/"+ack.id,name);
+        await refresh("封存已驗證，原檔已清理。");
+      },{className:"primary"}),
+      ...(Array.isArray(exports)?exports:[]).slice().reverse().map(x=>box("actions",hint(x.count+" 個檔案 · "+(x.bytes/1048576).toFixed(1)+" MiB"),
+        exportFile("下載 "+x.name,"/api/archives/"+x.id,x.name.replace(/\.zip$/i,""),".zip"))));
+    $("work").replaceChildren(choice,about,archive,box("grid", reference, generated));
   } catch (err) {
     if (mark === renderID) $("work").replaceChildren(hint(err.message));
   }
@@ -1529,7 +1545,7 @@ function showJob() {
   host.hidden=!!compact || !j && !jobIsland.resident?.id && !mic;
   const states={running:"進行中",cancelling:"正在取消",cancelled:"已取消",done:"已完成",failed:"失敗"};
   const labels={install:"安裝",synthesis:"語音合成",transcription:"素材轉錄",clean:"音檔清理",
-    dataset:"建立訓練資料集",training:"微調訓練","auto-training":"一鍵生成及訓練","tts-warm":"常駐預載",sts:"STS 語音轉換","sts-live":"即時收音","sts-warm":"STS 預熱"};
+    archive:"封存輸出",dataset:"建立訓練資料集",training:"微調訓練","auto-training":"一鍵生成及訓練","tts-warm":"常駐預載",sts:"STS 語音轉換","sts-live":"即時收音","sts-warm":"STS 預熱"};
   const resident=jobIsland.resident;
   const message=[
     j ? [labels[j.kind]||j.kind,states[j.status]||j.status,j.detail,j.warning].filter(Boolean).join(" · ") : "",
@@ -1616,18 +1632,27 @@ function drawSTS(){
     sts.seedStreaming?"realtime":"whole",value=>{
       sts.seedStreaming=value==="realtime";drawSTS();
     },"sts-seed-mode"));
+  const role=select({"":"自選參考檔",...Object.fromEntries(voices.map(v=>[v.id,v.name]))},
+    sts.voiceId||"",value=>{
+      if(mic||sts.running||sts.loading||sts.warming)return;
+      sts.voiceId=value;
+      const picked=voices.find(v=>v.id===value);
+      sts.reference=picked?{id:picked.reference,name:picked.name,seconds:picked.seconds}:null;
+      sts.result=null;sts.job=null;drawSTS();
+    },"sts-role");
+  role.disabled=!!(mic||sts.running||sts.loading||sts.warming);
   const inputs=slots.flatMap(([key,name])=>[
-    field(name,el("input",{id:"sts-"+key,type:"file",accept:mediaAccept,disabled:!!(sts.running||sts.loading),onchange:async(e)=>{
+    field(name,el("input",{id:"sts-"+key,type:"file",accept:mediaAccept,disabled:!!(mic||sts.running||sts.loading||sts.warming),onchange:async(e)=>{
       const f=e.target.files[0];if(!f)return;
       sts.loading=true;drawSTS();
-      try{const data=await api("reference","POST",f);sts[key]={...data,name:f.name};sts.result=null;sts.job=null;stsStatus("")}
+      try{const data=await api("reference","POST",f);sts[key]={...data,name:f.name};if(key==="reference")sts.voiceId="";sts.result=null;sts.job=null;stsStatus("")}
       catch(err){stsStatus(err.message)}finally{sts.loading=false;if(arenaOpen==="sts")drawSTS()}
     }})),
-    ...(sts[key]?[hint(sts[key].name+" · "+sts[key].seconds.toFixed(2)+" 秒"),
+    ...(sts[key]?[hint(sts[key].name+(Number.isFinite(sts[key].seconds)?" · "+sts[key].seconds.toFixed(2)+" 秒":"")),
       el("audio",{controls:true,preload:"none",src:"/api/reference/"+sts[key].id})]:[])
   ]);
   $("work").replaceChildren(box("grid",
-    card("匯入兩段錄音",...inputs,hint("不轉字，也不從文字重新朗讀。每次只轉換一段已匯入的來源錄音。")),
+    card("來源與目標音色",field("角色參考",role),...inputs,hint("不轉字，也不從文字重新朗讀。每次只轉換一段已匯入的來源錄音。")),
     card("轉換與試聽",field("STS 模型",selection),...(isSeed&&micReady&&!mic&&!sts.running?[seedMode()]:[]),
       hint((model?.summary||"")+(ready?(isSeed&&!sts.seedStreaming
         ?" 完成整段轉換後可試聽及下載 WAV。":" 首段音訊可試聽；完成後可下載完整 WAV。")
@@ -1644,7 +1669,7 @@ function drawSTS(){
         ...(sts.audio?[btn("停止試聽",()=>{stopSTSPreview();stsStatus("已停止試聽，轉換作業可以繼續。")})]:[])),
       el("p",{className:"hint",id:"sts-audio-status",role:"status"},sts.message||""),
       ...(sts.job&&sts.result==="done"?[el("audio",{controls:true,preload:"none",src:"/api/audio/"+sts.job}),
-        el("a",{className:"linkbtn",href:"/api/audio/"+sts.job+"?download=1"},"下載完整 WAV")]:[]))));
+        exportFile("下載完整 WAV","/api/audio/"+sts.job+"?download=1",outputExportName({input:{engine:sts.model,mode:"voice-convert",audioName:sts.source?.name}}),".wav")]:[]))));
 }
 function stopSTSPreview(){
   sts.abort?.abort();
@@ -1665,7 +1690,7 @@ async function startSTSPreview(){
     await ctx.resume();
     const begin=performance.now();
     currentJob=await api("sts","POST",{source:sts.source.id,reference:sts.reference.id,model:sts.model,
-      streaming:sts.model==="seed-vc-tiny"&&!!sts.seedStreaming,replace});
+      streaming:sts.model==="seed-vc-tiny"&&!!sts.seedStreaming,audioName:sts.source.name.replace(/\.[^./]+$/,""),replace});
     const ack=currentJob,key=sts.job=ack.id;
     showJob();
     waitForJob(ack,{terminal:true}).then(onSTSJob).catch(notice);

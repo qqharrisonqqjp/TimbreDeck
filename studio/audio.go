@@ -165,6 +165,7 @@ func (s *studio) referenceAudio(w http.ResponseWriter, r *http.Request) {
 }
 
 type request struct {
+	AudioName        string `json:"audioName,omitempty"`
 	Engine           string `json:"engine"`
 	Mode             string `json:"mode"`
 	Text             string `json:"text"`
@@ -356,13 +357,13 @@ func (s *studio) synthesize(w http.ResponseWriter, r *http.Request) {
 			fail(w, 422, "微調模型只適用於 GPT-SoVITS。")
 			return
 		}
-		if q.Variant != "v2Pro" {
-			fail(w, 422, "此套微調模型需要 GPT-SoVITS v2Pro。")
-			return
-		}
 		model, err := s.loadTrainedModel(q.ModelProject)
 		if err != nil {
-			fail(w, 422, "找不到可用的 v2Pro 微調模型，請重新偵測。")
+			fail(w, 422, "找不到可用的微調模型，請重新偵測。")
+			return
+		}
+		if model.Model != q.Variant {
+			fail(w, 422, "微調權重與所選 GPT-SoVITS 版本不符。")
 			return
 		}
 		trained = &model
@@ -623,7 +624,9 @@ func (s *studio) audio(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "audio/wav")
 	if r.URL.Query().Get("download") == "1" {
-		w.Header().Set("Content-Disposition", "attachment; filename=TimbreDeck-"+k+".wav")
+		var item recording
+		_ = readJSON(s.path("outputs", k, "record.json"), &item)
+		attachExport(w, r, item.exportStem(), ".wav")
 	}
 	http.ServeFile(w, r, s.path("outputs", k, "speech.wav"))
 }

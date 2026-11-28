@@ -171,9 +171,9 @@ func (s *studio) resolveProfile(q *request) (string, error) {
 	if q.RefLang == "" {
 		q.RefLang = profile.Language
 	}
-	if q.Engine == "gpt-sovits" && !gptV5(q.Variant) && q.ModelProject == "" && !q.UseBaseModel && profile.ModelProject != "" {
+	if q.Engine == "gpt-sovits" && q.ModelProject == "" && !q.UseBaseModel && profile.ModelProject != "" {
 		// A removed fine-tune must not prevent using the voice's reference.
-		if _, err := s.loadTrainedModel(profile.ModelProject); err == nil {
+		if m, err := s.loadTrainedModel(profile.ModelProject); err == nil && (m.Model == q.Variant || (q.Variant == "" && m.Model == "v2Pro")) {
 			q.ModelProject = profile.ModelProject
 		}
 	}

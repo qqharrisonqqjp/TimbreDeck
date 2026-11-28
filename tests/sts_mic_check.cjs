@@ -1,10 +1,10 @@
 const cp=require('node:child_process'),os=require('node:os'),fs=require('node:fs'),p=require('node:path'),readline=require('node:readline'),assert=require('node:assert/strict');
-const r='D:/TimbreDeck',v=p.join(r,'validation-sts'),d=fs.mkdtempSync(p.join(v,'mic-'));
+const r=p.resolve(process.env.TD_TEST_INSTALLATION||p.join(__dirname,'../..')),v=p.resolve(process.env.TD_TEST_OUTPUT),d=fs.mkdtempSync(p.join(v,'mic-'));
 fs.mkdirSync(p.join(d,'config'));
-fs.copyFileSync(p.join(r,'acceptance-80ebf58/more/release/StudioData/config/engines.json'),p.join(d,'config/engines.json'));
+fs.copyFileSync(p.join(r,'StudioData/config/engines.json'),p.join(d,'config/engines.json'));
 const fake=p.join(v,'mic-fixture.wav');cp.execFileSync('ffmpeg',['-y','-v','error','-i',p.join(v,'source-synthetic.wav'),'-ar','16000','-ac','1',fake]);
 const links=p.join(os.homedir(),'AppData/Local/ms-playwright/.links'),lib=fs.readdirSync(links).map(n=>fs.readFileSync(p.join(links,n),'utf8').trim()).find(n=>n.endsWith('playwright-core')&&fs.existsSync(n));
-(async()=>{const exe=p.join(r,'source/Start-STS-mic-test.exe'),server=cp.spawn(exe,['-no-browser','-data',d],{windowsHide:true,stdio:['ignore','pipe','pipe'],env:{...process.env,OMP_NUM_THREADS:"4"}});let b;
+(async()=>{const exe=p.join(r,'Start.exe'),server=cp.spawn(exe,['-no-browser','-data',d],{windowsHide:true,stdio:['ignore','pipe','pipe'],env:{...process.env,OMP_NUM_THREADS:"4"}});let b;
 try{
  const url=await new Promise((ok,err)=>{readline.createInterface({input:server.stdout}).once('line',l=>ok(l.trim().split(/\s+/).pop()));server.once('exit',err)});
  b=await require(lib).chromium.launch({headless:true,chromiumSandbox:true,args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--use-file-for-fake-audio-capture='+fake]});

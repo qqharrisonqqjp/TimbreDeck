@@ -412,7 +412,8 @@ def check_training(api, root, synthesis_ref):
     with wave.open(io.BytesIO(api(path + "/clip/" + project["clips"][0]["id"]))) as audio:
         assert audio.getnframes() == 9600 and audio.getframerate() == 16000
         assert audio.readframes(1) == b"\x00\x08"
-    api(path + "/transcribe", {"revision": project["revision"]})
+    model_path = root / "runtimes/gpt-sovits/GPT_SoVITS/pretrained_models/faster-whisper-large-v3"
+    api(path + "/transcribe", {"revision": project["revision"], "modelPath": str(model_path)})
     deadline = time.monotonic() + 20
     while api("/api/job")["status"] == "running" and time.monotonic() < deadline:
         time.sleep(.1)
@@ -433,7 +434,8 @@ def check_training(api, root, synthesis_ref):
         raise AssertionError("stale training project revision was accepted")
     with ZipFile(io.BytesIO(api(path + "/dataset"))) as archive:
         names = archive.namelist()
-        assert len(names) == 4
+        assert len(names) == 5 and "review.json" in names
+        assert len(json.loads(archive.read("review.json"))) == 2
         for playlist, folder, words in [
             ("dataset.list", "wavs", "訓練句。"), ("holdout.list", "holdout", "保留句。"),
         ]:
@@ -450,7 +452,7 @@ def check_training(api, root, synthesis_ref):
         "source_revision": "d7c2210da8c013e81a94bfc7b811a477c99fd506",
         "gpt": "s1-weights/learned.ckpt", "sovits": "s2-weights/learned.pth",
     }))
-    assert api("/api/trained-models") == [{"id": project["id"], "name": "訓練示範"}]
+    assert api("/api/trained-models") == [{"id": project["id"], "name": "訓練示範", "variant": "v2Pro"}]
     args = dict(engine="gpt-sovits", mode="clone", reference=synthesis_ref, text="第一句。",
                 transcript="參考。", speed=1, refLang="yue", language="yue", modelProject=project["id"])
     key = api("/api/synthesize", args)["id"]

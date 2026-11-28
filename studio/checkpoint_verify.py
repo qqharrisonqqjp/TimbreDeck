@@ -54,11 +54,13 @@ def validate_archive(f):
     f.seek(0)
 
 
-def clean(source, target, sovits=False):
+def clean(source, target, variant=None):
+    sovits = variant is not None
+    header = {"v2Pro": b"05", "v5dev": b"07", "v5turbo": b"08"}.get(variant)
     with Path(source).open("rb") as src:
         if sovits:
-            if src.read(2) != b"05":
-                raise ValueError("SoVITS checkpoint is not v2Pro")
+            if not header or src.read(2) != header:
+                raise ValueError("SoVITS checkpoint version mismatch")
             f = BytesIO(b"PK" + src.read())
         else:
             f = src
@@ -79,20 +81,26 @@ def clean(source, target, sovits=False):
                    or v.layout != torch.strided or v.ndim > 8 for k, v in weights.items())
             or not isinstance(config, dict) or not all(isinstance(config.get(k), dict) for k in ("model", "data", "train"))):
         raise ValueError("checkpoint is missing the model's tensor state or configuration")
-    if sovits and config["model"].get("version") != "v2Pro":
-        raise ValueError("SoVITS configuration is not v2Pro")
+    payload = {"weight": dict(weights), "config": config}
+    if sovits and config["model"].get("version") != variant:
+        raise ValueError("SoVITS configuration variant mismatch")
+    if variant in ("v5dev", "v5turbo"):
+        rank = checkpoint.get("lora_rank")
+        if type(rank) is not int or rank not in (4, 8, 16, 32, 64, 128) or not any("lora_A" in k for k in weights):
+            raise ValueError("expected compatible V5 LoRA tensors and rank")
+        payload["lora_rank"] = rank
     # Serialize just the fields both upstream inference loaders consume. No
     # pickle globals from the supplied checkpoint pass through to that runtime.
     with Path(target).open("w+b") as out:
-        torch.save({"weight": dict(weights), "config": config}, out, pickle_protocol=2)
+        torch.save(payload, out, pickle_protocol=2)
         if sovits:
             out.seek(0)
-            out.write(b"05")
+            out.write(header)
 
 
 try:
     clean(sys.argv[1], sys.argv[3])
-    clean(sys.argv[2], sys.argv[4], sovits=True)
+    clean(sys.argv[2], sys.argv[4], variant=sys.argv[5] if len(sys.argv)>5 else "v2Pro")
 except (ValueError, OSError, RuntimeError, EOFError):
     print("Invalid or incompatible checkpoint.", file=sys.stderr)
     raise SystemExit(1)

@@ -96,8 +96,35 @@ func (s *studio) installedModels(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		if engine == "gpt-sovits" && gptV5(variant) {
+			paths, _ := s.paths()
+			root := paths[gptV5Link]
+			if p, ok := externalV5Weight(root, variant); ok {
+				source := "external-v5"
+				if os.Getenv("TD_READONLY_LINKED_MODELS") == "1" {
+					source = "external-read-only"
+				}
+				items = append(items, modelAsset{ID: "linked-v5", Variant: variant, Path: p, Version: variant, Source: source})
+			}
+		}
 	}
 	send(w, 200, items)
+}
+
+// A connected V5 runtime can keep Dev and Turbo together. Only the selected
+// generator is eligible for removal; the shared vocoder, frontend and engine
+// tree always remain. Reject redirected files before reading or removing them.
+func externalV5Weight(root, variant string) (string, bool) {
+	if !gptV5(variant) || !gptV5Runtime(root) {
+		return "", false
+	}
+	p := filepath.Join(root, modelFolder("gpt-sovits", variant), "gsv-v5-pretrained", "s2G"+variant+".pth")
+	resolved, err := filepath.EvalSymlinks(p)
+	if err != nil || !strings.EqualFold(filepath.Clean(resolved), filepath.Clean(p)) {
+		return "", false
+	}
+	info, err := os.Lstat(p)
+	return p, err == nil && info.Mode().IsRegular()
 }
 
 func (s *studio) modelOwnership(root, engine, variant, key, source string) (string, string, any, bool) {
@@ -285,6 +312,10 @@ func (s *studio) removeRuntime(w http.ResponseWriter, r *http.Request) {
 func (s *studio) removeOfficialModel(w http.ResponseWriter, r *http.Request) {
 	engine, variant, key := r.PathValue("engine"), r.PathValue("variant"), r.PathValue("id")
 	source := r.URL.Query().Get("source")
+	if engine == "gpt-sovits" && gptV5(variant) && source == "external-v5" && key == "linked-v5" {
+		s.removeLinkedV5Weight(w, r, variant)
+		return
+	}
 	if !validPackTarget(engine, "model", variant) || !installedPackName.MatchString(key) ||
 		(source != "bundle" && source != "model") {
 		fail(w, 400, "請選擇由聲台安裝的模型。")
@@ -294,6 +325,10 @@ func (s *studio) removeOfficialModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.endRemoval()
+	if resident := s.residentLocked(); resident != nil && resident.pinned {
+		fail(w, 409, "請先停止常駐模型，再刪除模型。")
+		return
+	}
 	root := s.path("models", engine, variant, key)
 	selected := root
 	if source == "bundle" {
@@ -312,6 +347,46 @@ func (s *studio) removeOfficialModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	send(w, 200, map[string]string{"id": key})
+}
+
+func (s *studio) removeLinkedV5Weight(w http.ResponseWriter, r *http.Request, variant string) {
+	if os.Getenv("TD_READONLY_LINKED_MODELS") == "1" {
+		fail(w, 409, "驗收工作室不會刪除現用外部引擎的權重。")
+		return
+	}
+	if !s.beginRemoval(w) {
+		return
+	}
+	defer s.endRemoval()
+	if resident := s.residentLocked(); resident != nil && resident.pinned {
+		fail(w, 409, "請先停止常駐模型，再刪除模型。")
+		return
+	}
+	paths, err := s.paths()
+	if err != nil {
+		fail(w, 500, "未能讀取引擎設定。")
+		return
+	}
+	p, ok := externalV5Weight(paths[gptV5Link], variant)
+	if !ok {
+		fail(w, 404, "找不到所選的 V5 權重。")
+		return
+	}
+	known := map[string]string{
+		"v5dev":   "16c11fc588a9229a479316a11fc0f518087e79773f5271666a90b39d50460407",
+		"v5turbo": "287b32a06b7d486f5303ec520468b0728fb01aac8b0f5d86fd5455c9a1d3e022",
+	}
+	if !verify(r.Context(), p, known[variant]) {
+		fail(w, 409, "外部檔案與已知官方權重校驗不符，沒有刪除。")
+		return
+	}
+	if err := removeResources([]string{p}, func() error {
+		return s.removalRecord("model", "gpt-sovits", variant, "", "linked-v5", nil)
+	}); err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	send(w, 200, map[string]string{"id": "linked-v5"})
 }
 
 func (s *studio) removeTrainedModel(w http.ResponseWriter, r *http.Request) {

@@ -161,7 +161,7 @@ class CLITests(unittest.TestCase):
         code, result = self.invoke("status", discovery=True)
         self.assertEqual(code, 1)
         self.assertEqual(result["error"]["code"], "studio_offline")
-        self.assertIn("Start-TimbreDeck-AI", result["error"]["details"]["launchCommand"])
+        self.assertIn("Open-TimbreDeck.cmd", result["error"]["details"]["launchCommand"])
         self.assertFalse((self.root / "cache").exists())
         self.assertFalse(self.app.calls)
         self.session("different")

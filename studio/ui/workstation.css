@@ -86,3 +86,4 @@ body[data-motion="reduce"] *,body[data-motion="reduce"] *::before,body[data-moti
   animation:none!important;transition:none!important;scroll-behavior:auto!important
 }
 @media (prefers-reduced-motion: reduce){#hero-depth{transform:none!important}}
+.training-variant-header{display:flex;align-items:end;justify-content:space-between;gap:1rem;flex-wrap:wrap;margin-bottom:1rem}.training-variant-header>label{min-width:min(20rem,100%)}

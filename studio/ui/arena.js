@@ -131,7 +131,7 @@ function drawTTSArena() {
   const rows=s.rows.map(r=>box("arena-result",el("h3",{},r.name),
     ...(r.error?[hint(r.error)]:[
       el("audio",{controls:true,preload:"none",src:"/api/audio/"+r.job}),
-      el("a",{className:"linkbtn",href:"/api/audio/"+r.job+"?download=1",download:""},"下載 WAV"),
+      exportFile("下載 WAV","/api/audio/"+r.job+"?download=1",outputExportName(r.record || {model:r.name,input:r.input}),".wav"),
       outputDetails(r.record || {input:r.input}),
     ])));
   $("work").replaceChildren(box("arena-grid",

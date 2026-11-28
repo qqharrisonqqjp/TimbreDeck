@@ -10,7 +10,7 @@ import (
 
 func TestTTSCheckpointsChangeIdentity(t *testing.T) {
 	d := t.TempDir()
-	tuned := &trainedModel{GPT: filepath.Join(d, "s1.ckpt"), SoVITS: filepath.Join(d, "s2.pth")}
+	tuned := &trainedModel{Model: "v2Pro", GPT: filepath.Join(d, "s1.ckpt"), SoVITS: filepath.Join(d, "s2.pth")}
 	for _, name := range []string{tuned.GPT, tuned.SoVITS} {
 		if e := os.WriteFile(name, []byte("weights"), 0600); e != nil {
 			t.Fatal(e)

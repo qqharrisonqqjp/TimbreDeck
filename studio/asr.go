@@ -142,15 +142,8 @@ func (s *studio) asrRuntime() (string, string, error) {
 	if !filepath.IsAbs(root) || !installedFile(filepath.Join(root, "runtime", "python.exe")) {
 		return "", "", asrUnavailable
 	}
-	models := strings.TrimSpace(os.Getenv("TIMBREDECK_ASR_ASSETS"))
-	if models == "" {
-		executable, err := os.Executable()
-		if err != nil {
-			return "", "", asrUnavailable
-		}
-		models = filepath.Join(filepath.Dir(executable), "assets")
-	}
-	if !filepath.IsAbs(models) || !installedFile(filepath.Join(models, "faster-whisper-small", "model.bin")) {
+	models, err := applicationAssets("asr", "TIMBREDECK_ASR_ASSETS")
+	if err != nil || !installedFile(filepath.Join(models, "faster-whisper-small", "model.bin")) {
 		return "", "", asrUnavailable
 	}
 	return filepath.Clean(root), filepath.Clean(models), nil

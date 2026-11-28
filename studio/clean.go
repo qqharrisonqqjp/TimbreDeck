@@ -34,12 +34,14 @@ const (
 )
 
 type cleanRequest struct {
+	AudioName  string   `json:"audioName,omitempty"`
 	References []string `json:"references"`
 	Mode       string   `json:"mode"`
 	GapMS      int      `json:"gapMs"`
 }
 
 type cleanTask struct {
+	AudioName  string   `json:"-"`
 	Device     string   `json:"-"`
 	Mode       string   `json:"mode"`
 	Inputs     []string `json:"inputs"`
@@ -50,6 +52,7 @@ type cleanTask struct {
 }
 
 type cleanRecording struct {
+	AudioName  string    `json:"audioName,omitempty"`
 	ID         string    `json:"id"`
 	Mode       string    `json:"mode"`
 	Count      int       `json:"count"`
@@ -164,14 +167,7 @@ func (s *studio) cleanInputs(q cleanRequest) ([]string, uint64, error) {
 }
 
 func cleanAssetsPath() (string, error) {
-	if path := strings.TrimSpace(os.Getenv("TIMBREDECK_CLEAN_ASSETS")); path != "" {
-		return filepath.Abs(path)
-	}
-	executable, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Abs(filepath.Join(filepath.Dir(executable), "assets"))
+	return applicationAssets("clean", "TIMBREDECK_CLEAN_ASSETS")
 }
 
 func enhancedClean(mode string) bool {
@@ -270,7 +266,7 @@ func (s *studio) startClean(w http.ResponseWriter, r *http.Request, run cleanRun
 	}
 
 	ctx, j, _ := s.reserveLocked(engine, "clean")
-	p := cleanTask{Mode: q.Mode, Inputs: inputs, GapMS: q.GapMS, EngineRoot: root, Assets: modelDir, Device: s.chooseCleaningDevice()}
+	p := cleanTask{AudioName: namePart(q.AudioName, "", 56), Mode: q.Mode, Inputs: inputs, GapMS: q.GapMS, EngineRoot: root, Assets: modelDir, Device: s.chooseCleaningDevice()}
 	go s.cleanJob(ctx, j.ID, p, frames, run)
 	send(w, 202, j)
 }
@@ -315,7 +311,7 @@ func (s *studio) cleanJob(ctx context.Context, key string, p cleanTask, frames u
 		err = errors.New("引擎沒有輸出有效長度的 WAV。")
 		return
 	}
-	record := cleanRecording{ID: key, Mode: p.Mode, Count: len(p.Inputs), GapMS: p.GapMS, Seconds: float64(frames) / cleanSampleRate, SampleRate: wav.rate, Created: time.Now().UTC()}
+	record := cleanRecording{AudioName: p.AudioName, ID: key, Mode: p.Mode, Count: len(p.Inputs), GapMS: p.GapMS, Seconds: float64(frames) / cleanSampleRate, SampleRate: wav.rate, Created: time.Now().UTC()}
 	if err = writeJSON(filepath.Join(dir, "record.json"), record); err != nil {
 		return
 	}
@@ -457,7 +453,8 @@ func (s *studio) cleanHistory(w http.ResponseWriter, _ *http.Request) {
 
 func (s *studio) cleanAudio(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("id")
-	if _, ok := s.readCleanRecording(key); !ok {
+	record, ok := s.readCleanRecording(key)
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
@@ -479,7 +476,7 @@ func (s *studio) cleanAudio(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "audio/wav")
 	if r.URL.Query().Get("download") == "1" {
-		w.Header().Set("Content-Disposition", "attachment; filename=TimbreDeck-Clean-"+key+".wav")
+		attachExport(w, r, record.exportStem(), ".wav")
 	}
 	http.ServeContent(w, r, "clean.wav", info.ModTime(), f)
 }

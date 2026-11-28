@@ -26,6 +26,9 @@ func newTTSTarget(q request, root, model string, trained *trainedModel) (*ttsTar
 	h := sha256.New()
 	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\x00", q.Engine, q.Variant, q.ModelProject, root, model)
 	if trained != nil {
+		if q.Engine != "gpt-sovits" || trained.Model != q.Variant {
+			return nil, fmt.Errorf("微調權重與所選版本不符")
+		}
 		// A weight replaced in place must not silently reuse stale VRAM.
 		for _, path := range []string{trained.GPT, trained.SoVITS} {
 			info, err := os.Stat(path)
@@ -119,7 +122,7 @@ func (s *studio) warmTTS(w http.ResponseWriter, r *http.Request) {
 	if in.Variant == "" && (len(e.Variants) == 1 || in.Engine == "gpt-sovits") {
 		in.Variant = e.Variants[0]
 	}
-	if !slices.Contains(e.Variants, in.Variant) || (in.ModelProject != "" && (in.Engine != "gpt-sovits" || in.Variant != "v2Pro")) {
+	if !slices.Contains(e.Variants, in.Variant) || (in.ModelProject != "" && in.Engine != "gpt-sovits") {
 		fail(w, 422, "TTS 模型選項無效。")
 		return
 	}
@@ -133,7 +136,7 @@ func (s *studio) warmTTS(w http.ResponseWriter, r *http.Request) {
 	var trained *trainedModel
 	if in.ModelProject != "" {
 		m, err := s.loadTrainedModel(in.ModelProject)
-		if err != nil {
+		if err != nil || m.Model != in.Variant {
 			fail(w, 422, "找不到可用的微調模型。")
 			return
 		}

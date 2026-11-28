@@ -128,12 +128,16 @@ def gpt(q, ref, output, _emotion_ref):
                        bert_base_path=str(base / "chinese-roberta-wwm-ext-large"))
     trained = q.get("trained")
     if trained:
-        if v5:
-            raise ValueError("v2Pro fine-tuned weights are incompatible with GPT-SoVITS V5")
+        if trained.get("model") != variant:
+            raise ValueError("fine-tuned weights do not match the requested GPT-SoVITS variant")
         if not all(Path(trained[key]).is_file() for key in ("gpt", "sovits")):
             raise ValueError("missing fine-tuned model file")
         weights.update(t2s_weights_path=trained["gpt"], vits_weights_path=trained["sovits"])
     config = TTS_Config({"custom": weights})
+    if v5 and trained:
+        base_model = base / f"gsv-v5-pretrained/s2G{variant}.pth"
+        config.default_configs = {**config.default_configs, variant: {
+            **config.default_configs[variant], "vits_weights_path": str(base_model.resolve())}}
     # Upstream saves its settings during model loading. Keep those job-local.
     config.configs_path = str(Path(output).with_name("inference.yaml"))
     synth = resident_model(q, lambda: pipeline(config))
@@ -162,7 +166,7 @@ def gpt(q, ref, output, _emotion_ref):
         modules["vocoder"] = synth.vocoder
     else:
         modules["speaker_embedding"] = getattr(synth.sv_model, "embedding_model", None)
-    return execution_details(torch, "v2Pro (fine-tuned)" if trained else variant, modules, waveform_devices)
+    return execution_details(torch, "v2Pro (fine-tuned)" if trained and not v5 else variant, modules, waveform_devices)
 
 
 def load_cosy_cpu(model, llm_path, flow_path, hift_path):
