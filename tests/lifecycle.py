@@ -39,21 +39,21 @@ def LangDetector(config): return config
 infer = SimpleNamespace()
 """)
         tts = gpt / "GPT_SoVITS/TTS_infer_pack/TTS.py"
-        tts.write_text(tts.read_text().replace(
+        tts.write_text(tts.read_text(encoding="utf-8").replace(
             'assert config["custom"]["t2s_weights_path"].endswith("learned.ckpt")',
             'assert config["custom"]["t2s_weights_path"].endswith("s1v3.ckpt")',
         ).replace(
             'assert config["custom"]["vits_weights_path"].endswith("learned.pth")',
             'assert config["custom"]["vits_weights_path"].endswith("s2Gv2Pro.pth")',
-        ))
+        ), encoding="utf-8")
         index = fixture_runtimes / "indextts2"
         file(index / "huggingface_hub/constants.py", "")
         file(index / "transformers/utils/hub.py", "")
         index_worker = index / "indextts/infer_v2.py"
-        index_worker.write_text(index_worker.read_text().replace(
+        index_worker.write_text(index_worker.read_text(encoding="utf-8").replace(
             "assert kwargs == dict(use_cuda_kernel=False, use_deepspeed=False)",
             "assert kwargs['model_dir'].endswith('checkpoints') and kwargs['cfg_path'].endswith('config.yaml')",
-        ))
+        ), encoding="utf-8")
         studio = root / "聲台測試"
         runtime = subprocess.Popen([str(binary), "-no-browser", "-data", str(studio)],
                                    stdout=subprocess.PIPE, encoding="utf-8")
@@ -87,7 +87,7 @@ def exercise(root, fixture_runtimes, studio, url):
             if state["status"] != "running":
                 if state["status"] != "done":
                     log = studio / "logs" / (state["id"] + ".log")
-                    raise AssertionError((state, log.read_text(errors="replace") if log.exists() else ""))
+                    raise AssertionError((state, log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""))
                 return job["id"]
             time.sleep(.04)
         raise AssertionError("operation timed out")

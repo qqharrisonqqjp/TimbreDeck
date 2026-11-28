@@ -11,6 +11,8 @@ permissions:
 jobs:
   verify:
     runs-on: windows-latest
+    env:
+      PYTHONUTF8: '1'
     outputs:
       publish: ${{ steps.version.outputs.publish }}
       version: ${{ steps.version.outputs.version }}
@@ -49,8 +51,11 @@ jobs:
           $version = (Get-Content studio/VERSION -Raw).Trim()
           if ($version -notmatch '^\d+\.\d+\.\d+-preview\.\d+$') { throw "Invalid preview version" }
           "version=$version" >> $env:GITHUB_OUTPUT
-          $changed = git diff HEAD^ HEAD --name-only -- studio/VERSION
-          if ($changed -or $env:GITHUB_EVENT_NAME -eq "workflow_dispatch") { "publish=true" >> $env:GITHUB_OUTPUT }
+          if ($env:GITHUB_REF -eq 'refs/heads/main') {
+            $tag = git ls-remote --refs origin "refs/tags/v$version"
+            if ($LASTEXITCODE -ne 0) { throw "Failed to check whether the preview tag already exists" }
+            if (-not $tag) { "publish=true" >> $env:GITHUB_OUTPUT }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: windows-preview
