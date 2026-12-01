@@ -151,6 +151,7 @@ class TestMCP(unittest.TestCase):
                 audio.writeframes(b"\x00\x10" * 200)
         server = self.root / "td_mcp.py"
         shutil.copyfile(REPO / "tools/td_mcp.py", server)
+        shutil.copyfile(REPO / "tools/td_cutter.py", self.root / "td_cutter.py")
         (self.root / "td_agent.py").write_text(FIXTURE, encoding="utf-8")
         self.command = [sys.executable, "-B", "-X", "utf8", str(server), "--url", "http://127.0.0.1:49125",
                         "--input-root", str(self.input), "--output-dir", str(self.output), "--timeout", "5"]
@@ -182,7 +183,7 @@ class TestMCP(unittest.TestCase):
         tools = result[2]["result"]["tools"]
         self.assertEqual({t["name"] for t in tools}, {"timbredeck_" + name for name in
                          ("capabilities", "status", "asr", "synthesize", "clean", "dataset", "sts",
-                          "warm_model","stop_model","resident_status","voices")})
+                          "warm_model","stop_model","resident_status","voices","models","cutter")})
         self.assertTrue(all(t["inputSchema"]["additionalProperties"] is False for t in tools))
         self.assertEqual(result[3]["result"], {})
         self.assertEqual(result[6]["result"]["structuredContent"]["text"], "本機逐字稿")

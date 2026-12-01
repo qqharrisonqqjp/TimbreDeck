@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"regexp"
 	"time"
 )
@@ -20,6 +21,7 @@ var agentLoopback = regexp.MustCompile(`^http://127\.0\.0\.1:[1-9][0-9]{0,4}$`)
 type agentEngine struct {
 	engineCapabilities
 	Ready             bool     `json:"ready"`
+	EngineInstalled   bool     `json:"engineInstalled"`
 	AvailableVariants []string `json:"availableVariants"`
 }
 
@@ -34,7 +36,7 @@ func (s *studio) agentInfo(w http.ResponseWriter, r *http.Request) {
 	out := map[string]agentEngine{}
 	for k := range engineCatalog {
 		v := s.inspectSelected(k, paths)
-		out[k] = agentEngine{engineCapabilities: v.engineCapabilities, Ready: v.Ready, AvailableVariants: v.AvailableVariants}
+		out[k] = agentEngine{engineCapabilities: v.engineCapabilities, Ready: v.Ready, EngineInstalled: v.EngineInstalled, AvailableVariants: v.AvailableVariants}
 	}
 	ready := []string{}
 	if dir, err := cleanAssetsPath(); err == nil {
@@ -45,11 +47,14 @@ func (s *studio) agentInfo(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	_, ffmpeg := exec.LookPath("ffmpeg")
 	send(w, 200, map[string]any{
 		"product": "TimbreDeck", "apiVersion": 1, "pid": os.Getpid(), "instance": s.instance,
 		"actions": []string{"status", "capabilities", "asr", "synthesize", "clean", "dataset", "sts",
-			"sts-models", "jobs-by-id", "dataset-options", "resident-control", "voice-metadata", "output-metadata"},
+			"sts-models", "jobs-by-id", "dataset-options", "resident-control", "voice-metadata", "output-metadata",
+			"model-catalog", "cutter", "sts-voice-profile"},
 		"engines": out, "build": buildInfo(), "cleanModes": cleanModes, "readyCleanModes": ready,
+		"cutter": map[string]bool{"pcmWav": true, "ffmpeg": ffmpeg == nil},
 	})
 }
 func (s *studio) runningAgentSession() string {

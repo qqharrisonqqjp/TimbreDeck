@@ -39,6 +39,7 @@ jobs:
       - run: python tests/lifecycle.py portable-release/TimbreDeck/Start.exe
       - run: python tests/training_tools.py
       - run: python -m unittest discover -s tests -p "test_td_*.py"
+      - run: python tests/agent_parity.py portable-release/TimbreDeck/TimbreDeck-AI.exe
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

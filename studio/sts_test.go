@@ -3,12 +3,42 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"io"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 )
+
+func TestSTSVoiceProfileUsesSavedReference(t *testing.T) {
+	s, err := openStudio(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := s.routes(cleanTestHost)
+	var ref struct{ ID string }
+	if err := json.Unmarshal(cleanCall(t, h, "POST", "/api/reference", toneFixture(), 201).Body.Bytes(), &ref); err != nil {
+		t.Fatal(err)
+	}
+	var profile voiceProfile
+	profileBody, _ := json.Marshal(voiceProfile{Name: "AI fixture", Language: "en", Reference: ref.ID})
+	if err := json.Unmarshal(cleanCall(t, h, "POST", "/api/profiles", profileBody, 201).Body.Bytes(), &profile); err != nil {
+		t.Fatal(err)
+	}
+	check := func(voiceID, reference, want string) {
+		t.Helper()
+		body, _ := json.Marshal(map[string]string{"source": ref.ID, "voiceId": voiceID, "reference": reference, "model": "fixture-unsupported"})
+		w := cleanCall(t, h, "POST", "/api/sts", body, 422)
+		if !strings.Contains(w.Body.String(), want) {
+			t.Fatalf("Unexpected STS validation: %s", w.Body)
+		}
+	}
+	check(profile.ID, "", "未有此 STS 模型") // Reached model lookup after resolving the saved reference.
+	check(profile.ID, ref.ID, "唔可以兩樣都選")
+	check(id(), "", "找不到指定角色")
+}
 
 func TestSTSPreviewRecordedPCM(t *testing.T) {
 	s, e := openStudio(t.TempDir())

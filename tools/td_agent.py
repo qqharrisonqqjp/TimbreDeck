@@ -16,8 +16,11 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
+import uuid
 import zipfile
+
+import td_cutter
 
 
 INSTALL_ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent.parent
@@ -28,7 +31,6 @@ AUTOSTART_EXE = INSTALL_ROOT / "TimbreDeck-AI.exe"
 API_VERSION = 1
 INSTANCE_HEADER = "X-TimbreDeck-Agent-Instance"
 ENGINE_IDS = ("gpt-sovits", "cosyvoice3", "voxcpm2", "indextts2", "qwen3-tts")
-STS_MODELS = ("cosyvoice3", "x-vc", "seed-vc-tiny", "meanvc2", "tvtsyn1")
 LEGACY_CLEAN = ("denoise", "uvr", "both")
 CLEAN_MODES = LEGACY_CLEAN + ("mossformer", "lavasr", "lavasr-denoise", "mossformer-sr", "mossformer-se-sr", "mossformer-ss", "uvr-stems", "uvr-vr-deecho", "uvr-vr-dereverb")
 DATASET_CLEAN_MODES = tuple(mode for mode in CLEAN_MODES if mode not in ("uvr", "both", "uvr-stems", "mossformer-ss", "uvr-vr-deecho", "uvr-vr-dereverb"))
@@ -476,6 +478,120 @@ def engine_capabilities(client):
     return result
 
 
+def model_catalog(client, variant=None, offset=0):
+    if not has_action(client, "model-catalog"):
+        raise AgentError("unsupported", "Update the running Studio to query model options and readiness.")
+    asr = client.json("GET", "/api/asr/models")
+    sts = client.json("GET", "/api/sts/models")
+    trained = client.json("GET", "/api/trained-models")
+    if any(not isinstance(rows, list) for rows in (asr, sts, trained)):
+        raise AgentError("invalid_response", "Studio returned an invalid model catalog.")
+    fine_tuned = {row["id"]: {k: row[k] for k in ("id", "name", "variant")}
+                  for row in trained if isinstance(row, dict) and safe_id(row.get("id"))
+                  and isinstance(row.get("name"), str) and row.get("variant") in ("v2Pro", "v5dev", "v5turbo")
+                  and (variant is None or row["variant"] == variant)}
+    ordered = sorted(fine_tuned.values(), key=lambda row: (row["name"], row["id"]))
+    return {"asr": [{k: row[k] for k in ("id", "name", "status") if k in row}
+                    for row in asr if isinstance(row, dict)],
+            "sts": [{k: row[k] for k in ("id", "name", "ready", "mic", "streaming") if k in row}
+                    for row in sts if isinstance(row, dict)],
+            "fineTuned": ordered[offset:offset + 30],
+            "nextOffset": offset + 30 if offset + 30 < len(ordered) else None,
+            "readyCleaningModes": [m for m in clean_options(client) if m in client.info.get("readyCleanModes", [])]}
+
+
+def cutter_transfer(client, route, payload, fmt):
+    try:
+        with client.request("POST", "/api/cutter/" + route, payload, "application/octet-stream") as response:
+            data = response.read(td_cutter.MAX_BYTES + 1)
+            media = (response.getheader("Content-Type") or "").split(";")[0].lower()
+            if media != td_cutter.FORMATS[fmt] or not 12 <= len(data) <= td_cutter.MAX_BYTES:
+                raise AgentError("invalid_artifact", "Studio did not return valid Cutter audio of the requested type.")
+            return data
+    except AgentError as exc:
+        if exc.code == "conflict":
+            raise AgentError("busy", "Audio processing is busy; no other work was cancelled.") from exc
+        if exc.details.get("httpStatus") == 503:
+            raise AgentError("ffmpeg_missing", "This Cutter operation requires FFmpeg in the Studio PATH.") from exc
+        raise
+
+
+def cutter(client, args):
+    try:
+        edits = td_cutter.clips([read_json(value.encode("utf-8")) for value in args.clip])
+    except (ValueError, AgentError) as exc:
+        raise AgentError("usage", f"Invalid Cutter clips: {exc}") from exc
+    if args.effect:
+        lo, hi = td_cutter.EFFECTS[args.effect]
+        if args.effect_value is None or not lo <= args.effect_value <= hi:
+            raise AgentError("usage", f"{args.effect} needs --effect-value between {lo} and {hi}.")
+    if (not args.effect and args.effect_value is not None or
+            args.pitch is not None and (args.effect != "speed" or not -12 <= args.pitch <= 12)):
+        raise AgentError("usage", "Pitch is only valid for the speed effect and must be -12 to 12 semitones.")
+    client.ensure_idle()
+    features = client.info.get("cutter") or {}
+    sources, timeline = {}, []
+    raw_remaining = decoded_remaining = MAX_INPUT
+    for clip in edits:
+        path = explicit_path(clip["source"])
+        if path.suffix.lower()[1:] not in td_cutter.INPUTS:
+            raise AgentError("invalid_input", "Unsupported Audio Cutter input format.")
+        timeline.append((clip, path))
+        if path in sources:
+            continue
+        client.remaining()
+        data = stable_file(path, min(raw_remaining, td_cutter.MAX_BYTES))
+        raw_remaining -= len(data)
+        try:
+            samples = td_cutter.pcm(data)
+        except ValueError:
+            if not features.get("ffmpeg"):
+                raise AgentError("ffmpeg_missing", "Enable FFmpeg for compressed media or non-PCM16 WAV.")
+            client.ensure_idle()
+            samples = td_cutter.pcm(cutter_transfer(client, "decode", data, "wav"))
+        decoded_remaining -= len(samples[0]) * 2
+        if decoded_remaining < 0:
+            raise AgentError("size_limit", "Decoded source audio exceeds 128 MiB.")
+        sources[path] = samples
+        del data
+    try:
+        wav, duration = td_cutter.render(timeline, sources, args.track, client.remaining)
+    except ValueError as exc:
+        raise AgentError("usage", str(exc)) from exc
+    if args.effect or args.format != "wav":
+        if not features.get("ffmpeg"):
+            raise AgentError("ffmpeg_missing", "Enable FFmpeg for Cutter effects and compressed exports.")
+        if args.effect:
+            query = {"value": args.effect_value, "pitch": args.pitch or 0}
+            client.ensure_idle()
+            wav = cutter_transfer(client, "effect/" + args.effect + "?" + urlencode(query), wav, "wav")
+            duration = round(len(td_cutter.pcm(wav)[0]) / (2 * td_cutter.RATE) * 1000, 3)
+        if args.format != "wav":
+            client.ensure_idle()
+            wav = cutter_transfer(client, "encode/" + args.format, wav, args.format)
+    output_dir = safe_output_directory(args.output_dir)
+    client.remaining()
+    # The exclusive create prevents replacing an earlier result with the same name.
+    basename = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", (args.name or "Audio Cutter")).strip(" .")[:64]
+    dest = output_dir / f"{basename or 'Audio Cutter'}-{args.track}-{uuid.uuid4().hex}.{args.format}"
+    with tempfile.NamedTemporaryFile(prefix=".td-cutter-", suffix=".part", dir=output_dir, delete=False) as stream:
+        temp_path = Path(stream.name)
+    try:
+        with temp_path.open("wb") as stream:
+            stream.write(wav)
+        inspect_path(output_dir, directory=True)
+        if os.name == "nt":
+            os.rename(temp_path, dest)
+        else:
+            os.link(temp_path, dest)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            temp_path.unlink()
+    return {"track": args.track, "durationMs": duration,
+            "artifacts": [{"path": str(dest), "type": td_cutter.FORMATS[args.format], "kind": "cutter",
+                           "bytes": len(wav), "sha256": hashlib.sha256(wav).hexdigest()}]}
+
+
 def safe_output_directory(value):
     path = explicit_path(value or os.environ.get("TD_AI_OUTPUT") or DEFAULT_OUTPUT)
     inspect_path(path, directory=True, create=True)
@@ -587,6 +703,8 @@ def synthesize(client, args):
         raise AgentError("usage", "The reference transcript cannot exceed 10,000 characters.")
     if args.model_project is not None and args.engine != "gpt-sovits":
         raise AgentError("usage", "--model-project is supported only for GPT-SoVITS.")
+    if args.use_base_model and (args.engine != "gpt-sovits" or args.model_project is not None):
+        raise AgentError("usage", "--use-base-model is for GPT-SoVITS and cannot be combined with --model-project.")
     voice_id = optional_id(args.voice_id, "Voice ID")
     project = optional_id(args.model_project, "Model project ID")
     if args.variant and ((mode.get("variant") and mode["variant"] != args.variant) or
@@ -638,6 +756,8 @@ def synthesize(client, args):
         payload.update(splitAt=args.split_at,splitGapMs=args.split_gap_ms)
     if args.separate_parts:
         payload["splitSeparate"]=True
+    if args.use_base_model:
+        payload["useBaseModel"] = True
     job = client.submit("/api/synthesize", payload)
     artifact = export(client, job, "/api/audio/" + job["id"] + ("/parts" if args.separate_parts else ""), output_dir,
                       f"tts-{args.engine}-{job['id']}."+("zip" if args.separate_parts else "wav"),
@@ -768,13 +888,31 @@ def run(args):
                 out["actions"] += ["resident-status", "warm-model", "stop-model"]
             if has_action(client, "voice-metadata"):
                 out["actions"].append("voices")
+            if has_action(client, "model-catalog"):
+                out["actions"].append("models")
+            if has_action(client, "cutter"):
+                out.update(cutter={**(client.info.get("cutter") or {}),
+                                   "inputFormats": sorted(td_cutter.INPUTS), "outputFormats": list(td_cutter.FORMATS),
+                                   "tracks": list(td_cutter.TRACKS), "effects": list(td_cutter.EFFECTS),
+                                   "maxClips": td_cutter.MAX_CLIPS, "maxDurationMs": td_cutter.MAX_MS,
+                                   "maxInputBytesPerFile": td_cutter.MAX_BYTES})
+                out["actions"].append("cutter")
             if "sts" in client.info.get("actions",[]):
                 out["actions"].append("sts")
+                out["stsVoiceProfile"] = has_action(client, "sts-voice-profile")
                 if "sts-models" in client.info.get("actions",[]):
                     out["stsModels"] = client.json("GET", "/api/sts/models")
         return out
     if args.action in ("resident-status", "warm-model", "stop-model"):
         return manage_resident(client, args)
+    if args.action == "models":
+        if not 0 <= args.offset <= 100000:
+            raise AgentError("usage", "--offset must be 0 to 100000.")
+        return model_catalog(client, args.variant, args.offset)
+    if args.action == "cutter":
+        if not has_action(client, "cutter"):
+            raise AgentError("unsupported", "The running Studio does not advertise Audio Cutter via AI.")
+        return cutter(client, args)
     if args.action == "voices":
         if not has_action(client, "voice-metadata"):
             raise AgentError("unsupported", "The running Studio does not advertise voice metadata.")
@@ -786,7 +924,10 @@ def run(args):
     if args.action == "sts":
         if "sts" not in client.info.get("actions",[]):
             raise AgentError("unsupported", "The running Studio does not advertise STS.")
-        data=input_wavs([args.source,args.reference])
+        if args.voice_id and not has_action(client, "sts-voice-profile"):
+            raise AgentError("unsupported", "The running Studio does not support saved STS voice profiles.")
+        voice_id = optional_id(args.voice_id, "Voice ID")
+        data = input_wavs([args.source] + ([args.reference] if args.reference else []))
         if args.model and "sts-models" not in client.info.get("actions",[]):
             raise AgentError("unsupported", "This Studio version does not support selecting STS models.")
         client.ensure_idle()
@@ -794,11 +935,15 @@ def run(args):
             models = client.json("GET", "/api/sts/models")
             if not any(m["id"] == args.model and m["ready"] for m in models):
                 raise AgentError("unsupported", f"STS model {args.model} has not been installed and verified.")
-        if args.streaming and (args.model != "seed-vc-tiny" or not any(m["id"] == args.model and m.get("mic") for m in models)):
+        if args.streaming and (args.model != "seed-vc-tiny" or not any(
+                m["id"] == args.model and m.get("streaming", m.get("mic")) for m in models)):
             raise AgentError("unsupported", "Upstream streaming requires a compatible Seed-VC Tiny model.")
         output=safe_output_directory(args.output_dir)
-        first,second=[client.upload(p) for p in data]
-        payload = {"source":first["id"],"reference":second["id"]}
+        payload = {"source": client.upload(data[0])["id"]}
+        if voice_id:
+            payload["voiceId"] = voice_id
+        else:
+            payload["reference"] = client.upload(data[1])["id"]
         if args.model:
             payload["model"] = args.model
         if args.streaming:
@@ -825,7 +970,19 @@ def create_parser():
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("status", help="Report service availability and the current job, without changing it.")
     sub.add_parser("capabilities", help="List engine, language, and model options.")
-    sub.add_parser("voices", help="List IDs, names and languages for explicit synthesis only.")
+    sub.add_parser("voices", help="List IDs, names and languages for an explicitly selected TTS or STS voice.")
+    models = sub.add_parser("models", help="List ASR/STS readiness and selectable fine-tuned GPT-SoVITS models.")
+    models.add_argument("--variant", choices=("v2Pro", "v5dev", "v5turbo"))
+    models.add_argument("--offset", type=int, default=0, help="Fine-tuned model page offset; use nextOffset.")
+    cut = sub.add_parser("cutter", help="Render Audio Cutter clips without changing the source or editor state.")
+    cut.add_argument("--clip", action="append", required=True, help="JSON object: source, start_ms/end_ms, at_ms, track, fade_in_ms/fade_out_ms, gain_start_percent. Repeat for additional clips.")
+    cut.add_argument("--track", choices=("mix", *td_cutter.TRACKS), default="mix")
+    cut.add_argument("--format", choices=tuple(td_cutter.FORMATS), default="wav")
+    cut.add_argument("--effect", choices=tuple(td_cutter.EFFECTS))
+    cut.add_argument("--effect-value", type=float)
+    cut.add_argument("--pitch", type=float, help="Semitones for speed effect.")
+    cut.add_argument("--name")
+    cut.add_argument("--output-dir")
     sub.add_parser("resident-status", help="Read the pinned TTS/STS model and busy state.")
     warm = sub.add_parser("warm-model", help="Preload an installed model without replacing a pinned model.")
     warm.add_argument("--kind", choices=("tts", "sts"), required=True)
@@ -852,6 +1009,7 @@ def create_parser():
     tts.add_argument("--variant")
     tts.add_argument("--speaker")
     tts.add_argument("--model-project")
+    tts.add_argument("--use-base-model", action="store_true", help="Ignore the saved voice's GPT-SoVITS fine-tuned default.")
     tts.add_argument("--speed", type=float, default=1.0)
     tts.add_argument("--emotion-reference")
     tts.add_argument("--emotion-strength", type=float)
@@ -864,8 +1022,10 @@ def create_parser():
     tts.add_argument("--output-dir")
     sts = sub.add_parser("sts", help="Convert recorded speech to a reference voice; export WAV.")
     sts.add_argument("--source", required=True,help="Source speech whose words are retained; 1–25 seconds.")
-    sts.add_argument("--reference", required=True,help="Target timbre reference; 2–20 seconds.")
-    sts.add_argument("--model", choices=STS_MODELS,
+    target = sts.add_mutually_exclusive_group(required=True)
+    target.add_argument("--reference", help="Target timbre reference; 2–20 seconds.")
+    target.add_argument("--voice-id", help="Explicitly selected saved voice profile ID.")
+    sts.add_argument("--model",
                      help="Choose an installed STS model; default is CosyVoice 3.")
     sts.add_argument("--streaming", action="store_true", help="For Seed-VC Tiny, replay a file through the upstream realtime kernel.")
     sts.add_argument("--output-dir")

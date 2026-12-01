@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import threading
 from types import SimpleNamespace
@@ -18,6 +19,7 @@ import zipfile
 
 
 _tool = Path(__file__).resolve().parents[1] / "tools" / "td_agent.py"
+sys.path.insert(0, str(_tool.parent))
 _spec = importlib.util.spec_from_file_location("td_agent", _tool)
 agent = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(agent)
@@ -97,6 +99,12 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/profiles":
             self.reply([{"id": JOB, "name": "Fixture", "language": "ja", "reference": PERSONAL_DRAFT,
                          "transcript": PERSONAL_DRAFT, "localPath": PERSONAL_DRAFT}])
+        elif self.path == "/api/asr/models":
+            self.reply([{"id": "qwen3-asr-1.7b", "name": "Qwen3", "status": "missing", "path": PERSONAL_DRAFT}])
+        elif self.path == "/api/sts/models":
+            self.reply([{"id": "seed-vc-tiny", "name": "Seed-VC", "ready": True, "streaming": True}])
+        elif self.path == "/api/trained-models":
+            self.reply([{"id": JOB, "name": "Dev fixture", "variant": "v5dev", "path": PERSONAL_DRAFT}])
         elif self.path == "/api/history/" + JOB:
             self.reply({"id": JOB, "model": "v5dev", "seconds": 3.2, "sampleRate": 48000,
                         "verifiedCuda": "cuda:0", "timing": {"resident": True, "generationSeconds": .6},
@@ -106,7 +114,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/asr":
             self.reply({"text": "This is a test.", "provider": "faster-whisper", "language": "en",
                         "requestedLanguage": json.loads(body)["language"], "cached": False})
-        elif self.path in ("/api/synthesize", "/api/clean", "/api/datasets/auto"):
+        elif self.path in ("/api/synthesize", "/api/clean", "/api/datasets/auto", "/api/sts"):
             app.job = {"id": JOB, "engine": "gpt-sovits", "kind": self.path.split("/")[-1],
                        "status": "done", "detail": PERSONAL_DRAFT}
             self.reply({**app.job, "status": "running"}, 202)
@@ -360,6 +368,47 @@ class CLITests(unittest.TestCase):
         code, result = self.invoke("clean", "--reference", str(self.fixture), "--output-dir", str(self.output))
         self.assertEqual((code, result["error"]["code"]), (1, "invalid_artifact"))
         self.assertEqual(list(self.output.iterdir()), [])
+
+
+    def test_model_catalog_filters_paths_and_matches_variant(self):
+        self.app.features = {"actions": ["model-catalog"]}
+        code, result = self.invoke("models", "--variant", "v5dev")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result["fineTuned"], [{"id": JOB, "name": "Dev fixture", "variant": "v5dev"}])
+        self.assertEqual(result["asr"][0]["status"], "missing")
+        self.assertNotIn(PERSONAL_DRAFT, json.dumps(result))
+        self.assertEqual(self.invoke("models", "--variant", "v5turbo")[1]["fineTuned"], [])
+
+    def test_sts_voice_target_and_native_streaming(self):
+        self.app.features = {"actions": ["sts", "sts-models", "sts-voice-profile"]}
+        code, result = self.invoke("sts", "--model", "seed-vc-tiny", "--streaming", "--source", str(self.fixture),
+                                   "--voice-id", JOB, "--output-dir", str(self.output))
+        self.assertEqual(code, 0, result)
+        self.assertEqual(sum(path == "/api/reference" for _, path, _, _ in self.app.calls), 1)
+        payload = next(json.loads(body) for _, path, _, body in self.app.calls if path == "/api/sts")
+        self.assertEqual(payload["voiceId"], JOB)
+        self.assertTrue(payload["streaming"])
+        self.assertNotIn("reference", payload)
+
+    def test_base_model_override_reaches_studio_and_requires_gpt_sovits(self):
+        args = ("synthesize", "--engine", "gpt-sovits", "--reference", str(self.fixture), "--text", "Fixture",
+                "--transcript", "Ref", "--use-base-model", "--output-dir", str(self.output))
+        self.assertEqual(self.invoke(*args, "--model-project", JOB)[0], 1)
+        self.assertFalse(any(c[1] == "/api/reference" for c in self.app.calls))
+        code, result = self.invoke(*args)
+        self.assertEqual(code, 0, result)
+        payload = next(json.loads(body) for _, path, _, body in self.app.calls if path == "/api/synthesize")
+        self.assertIs(payload["useBaseModel"], True)
+
+    def test_cutter_preserves_busy_user_job(self):
+        self.app.features = {"actions": ["cutter"]}
+        self.app.job = {"id": JOB, "status": "running"}
+        code, result = self.invoke("cutter", "--clip", json.dumps({"source": str(self.fixture)}),
+                                   "--output-dir", str(self.output))
+        self.assertEqual((code, result["error"]["code"]), (1, "busy"))
+        self.assertEqual(self.app.job["status"], "running")
+        self.assertFalse(self.output.exists())
+        self.assertFalse(any(c[0] == "POST" for c in self.app.calls))
 
 
 class ValidationTests(unittest.TestCase):

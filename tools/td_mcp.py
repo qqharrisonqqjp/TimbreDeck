@@ -10,6 +10,8 @@ import re
 import subprocess
 import sys
 import threading
+
+import td_cutter
 from urllib.parse import urlsplit
 
 
@@ -28,7 +30,7 @@ ASR_LANGUAGES = SYNTH_LANGUAGES + ["nl", "ar", "hi", "th", "vi", "id"]
 ENGINES = ["gpt-sovits", "cosyvoice3", "voxcpm2", "indextts2", "qwen3-tts"]
 CLEAN_MODES = ["denoise", "uvr", "both", "mossformer", "lavasr", "lavasr-denoise", "mossformer-sr", "mossformer-se-sr", "mossformer-ss", "uvr-stems", "uvr-vr-deecho", "uvr-vr-dereverb"]
 DATASET_CLEAN_MODES = [mode for mode in CLEAN_MODES if mode not in ("uvr", "both", "uvr-stems", "mossformer-ss", "uvr-vr-deecho", "uvr-vr-dereverb")]
-MIMES = {".wav": "audio/wav", ".zip": "application/zip"}
+MIMES = {**{"." + ext: mime for ext, mime in td_cutter.FORMATS.items()}, ".zip": "application/zip"}
 ID_PATTERN = r"^[0-9a-f]{32}$"
 
 
@@ -60,10 +62,21 @@ def tool(action, description, properties=None, required=(), read_only=False):
 PATH = string(4096, description="An explicitly selected recording (WAV, MP3, MP4, M4A, AAC or MOV) in the configured input root.")
 REFS = array(PATH, 1, 24)
 BOOL = {"type": "boolean"}
+CLIP = {"type": "object", "properties": {
+    "source": string(4096, description="Explicit Cutter input under the configured root; see Cutter capabilities for formats."),
+    "track": enum(td_cutter.TRACKS),
+    **{name: number(lo, hi, "integer") for name, (lo, hi) in td_cutter.CLIP_FIELDS.items()},
+}, "required": ["source"], "additionalProperties": False}
 TOOLS = [tool(*args, **kwargs) for args, kwargs in [
     (("capabilities", "Read local TimbreDeck engine and feature capabilities."), {"read_only": True}),
     (("status", "Read local TimbreDeck Studio status and any current job."), {"read_only": True}),
-    (("voices", "List names, IDs and languages of saved local voices for explicitly requested synthesis; no audio or transcripts."), {"read_only": True}),
+    (("voices", "List names, IDs and languages of saved local voices for explicitly requested TTS or STS; no audio or transcripts."), {"read_only": True}),
+    (("models", "List ASR and STS readiness and a page of fine-tuned GPT-SoVITS model IDs. Use capabilities for synthesis engines and variants.",
+      {"variant": enum(("v2Pro","v5dev","v5turbo")), "offset": number(0,100000,"integer")}), {"read_only": True}),
+    (("cutter", "Trim and render explicitly selected recordings on dialogue/background tracks without touching the editor. Omitted at_ms appends on the selected track. For separate exports call once per track. Optional effect applies to the exported audio; compressed formats and effects require FFmpeg.",
+      {"clips": array(CLIP, 1, td_cutter.MAX_CLIPS), "track": enum(("mix", *td_cutter.TRACKS)),
+       "format": enum(list(td_cutter.FORMATS)), "effect": enum(list(td_cutter.EFFECTS)),
+       "effect_value": number(-45, 100), "pitch": number(-12,12), "name": string(64)}, ("clips",)), {}),
     (("resident_status", "Read the current resident TTS/STS model ID and busy state."), {"read_only": True}),
     (("warm_model", "Preload an explicitly selected TTS or STS model. Never replaces a pinned model or interrupts a job.",
       {"kind":enum(("tts","sts")), "engine":string(80,pattern=r"^[a-z0-9-]+$"),
@@ -72,8 +85,9 @@ TOOLS = [tool(*args, **kwargs) for args, kwargs in [
       {"resident_id":string(32,pattern=ID_PATTERN)}, ("resident_id",)), {}),
     (("asr", "Transcribe an explicitly selected local WAV; may import this WAV into the local Studio.",
       {"reference": PATH, "language": enum(ASR_LANGUAGES),"asr_model":string(80,pattern=r"^[a-z0-9-]+$")}, ("reference",)), {}),
-    (("sts","Convert explicitly selected recorded speech to a target reference timbre and export WAV.",
-      {"source":PATH,"reference":PATH,"model":enum(("cosyvoice3","x-vc","seed-vc-tiny","meanvc2","tvtsyn1")),"streaming":BOOL},("source","reference")),{}),
+    (("sts","Convert explicitly selected recorded speech to a target timbre and export WAV. Supply exactly one of reference or voice_id. Choose a verified STS model from models.",
+      {"source":PATH,"reference":PATH,"voice_id":string(32,pattern=ID_PATTERN),
+       "model":string(80,pattern=r"^[a-z0-9-]+$"),"streaming":BOOL},("source",)),{}),
     (("synthesize", "Generate and export a new WAV with a configured local voice engine.",
       {"engine": string(80,pattern=r"^[a-z0-9-]+$"), "text": string(10000), "language": enum(SYNTH_LANGUAGES),
        "mode": string(48, pattern=r"^[A-Za-z0-9_-]+$"), "reference": PATH,
@@ -82,7 +96,7 @@ TOOLS = [tool(*args, **kwargs) for args, kwargs in [
        "instruction": string(2000), "speed": number(0.5, 2),
        "emotion_reference": PATH, "emotion_strength": number(0, 1),
        "emotion_weights": array(number(0, 1), 8, 8),
-       "model_project": string(32, pattern=ID_PATTERN), "preview": BOOL,"split_at":number(20,2000,"integer"),
+       "model_project": string(32, pattern=ID_PATTERN), "use_base_model": BOOL, "preview": BOOL,"split_at":number(20,2000,"integer"),
        "split_gap_ms":number(0,5000,"integer"),"separate_parts":BOOL,"asr_model":string(80,pattern=r"^[a-z0-9-]+$")},
       ("engine", "text")), {}),
     (("clean", "Clean explicitly ordered recordings. MossFormer SE denoises, SR restores bandwidth, and SS separates two speakers from a single recording into separate WAVs. UVR requires NVIDIA CUDA; uvr-stems returns two WAVs.",
@@ -110,7 +124,7 @@ def dump_json(data):
 
 
 def finite_number(value):
-    return type(value) in (int, float) and abs(value) <= 10000 and math.isfinite(value)
+    return type(value) is int or (type(value) is float and math.isfinite(value))
 
 
 def validate(value, schema, name):
@@ -131,6 +145,12 @@ def validate(value, schema, name):
                 validate(item, schema["items"], name)
     elif type_ == "boolean":
         valid = type(value) is bool
+    elif type_ == "object":
+        fields = schema["properties"]
+        valid = isinstance(value, dict) and not (set(value) - fields.keys() or set(schema["required"]) - value.keys())
+        if valid:
+            for key, item in value.items():
+                validate(item, fields[key], name + "." + key)
     if not valid:
         raise ValueError(f"Invalid tool argument: {name}")
 
@@ -144,13 +164,14 @@ def resolve_local_path(path, root):
     return path
 
 
-def local_wav(value, root):
+def local_audio(value, root, cutter=False):
     try:
         path = resolve_local_path(Path(value), root)
-        if path.suffix.lower() not in {".wav",".mp3",".mp4",".m4a",".aac",".mov"} or not 12 <= path.stat().st_size <= MAX_WAV:
-            raise ValueError("Recording must be 12 bytes to 32 MiB")
+        formats = td_cutter.INPUTS if cutter else {"wav","mp3","mp4","m4a","aac","mov"}
+        if path.suffix.lower()[1:] not in formats or not 12 <= path.stat().st_size <= (td_cutter.MAX_BYTES if cutter else MAX_WAV):
+            raise ValueError("Invalid media file size or format.")
     except (OSError, ValueError, RuntimeError) as exc:
-        raise ValueError("Select a valid WAV inside the configured input root (max 32 MiB)") from exc
+        raise ValueError("Select a supported audio file inside the configured input root") from exc
     return str(path)
 
 
@@ -162,14 +183,19 @@ def cli_arguments(spec, args, input_root, output_root):
     if set(args) - props.keys() or set(schema["required"]) - args.keys():
         raise ValueError("Unknown or missing tool arguments")
     action = spec["name"].removeprefix("timbredeck_").replace("_","-")
+    if action == "sts" and ("reference" in args) == ("voice_id" in args):
+        raise ValueError("STS requires exactly one of reference or voice_id")
     command = [action]
     for key, value in args.items():
         validate(value, props[key], key)
         option = "--" + key.replace("_", "-")
         if key == "references":
-            command.extend("--reference=" + local_wav(path, input_root) for path in value)
+            command.extend("--reference=" + local_audio(path, input_root) for path in value)
         elif key in ("source","reference", "emotion_reference"):
-            command.append(option + "=" + local_wav(value, input_root))
+            command.append(option + "=" + local_audio(value, input_root))
+        elif key == "clips":
+            command.extend("--clip=" + dump_json({**clip, "source": local_audio(clip["source"], input_root, cutter=True)})
+                           for clip in value)
         elif key == "emotion_weights":
             command.extend([option] + [format(x, ".10f") for x in value])
         elif type(value) is bool:
@@ -177,7 +203,7 @@ def cli_arguments(spec, args, input_root, output_root):
                 command.append(option)
         else:
             command.append(f"{option}={value}")
-    if action in ("synthesize", "clean", "dataset","sts"):
+    if action in ("synthesize", "clean", "dataset", "sts", "cutter"):
         command.append("--output-dir=" + str(output_root))
     return command
 
@@ -244,13 +270,13 @@ def local_artifacts(result, root):
             if not mime or item.get("type") != mime or item.get("bytes") != size or size <= 0:
                 raise ValueError("Artifact metadata does not match the saved file")
         except (OSError, ValueError, RuntimeError):
-            raise ValueError("CLI did not produce a valid WAV or ZIP inside the configured output directory") from None
+            raise ValueError("CLI did not produce valid audio or ZIP inside the configured output directory") from None
         uri = path.as_uri()
         digest = item.get("sha256")
         if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise ValueError("CLI did not provide the artifact SHA-256")
         info = {"path": str(path), "uri": uri, "type": mime, "bytes": size, "sha256": digest}
-        for key, pattern in [("job", r"[0-9a-f]{32}"), ("kind", r"synthesis|clean|dataset|sts")]:
+        for key, pattern in [("job", r"[0-9a-f]{32}"), ("kind", r"synthesis|clean|dataset|sts|cutter|vocals|background|speaker-[12]")]:
             if isinstance(item.get(key), str) and re.fullmatch(pattern, item[key]):
                 info[key] = item[key]
         safe.append(info)
@@ -339,7 +365,7 @@ class Server:
             return {"protocolVersion": self.protocol, "capabilities": {"tools": {"listChanged": False},
                                                                      "resources": {"subscribe": False, "listChanged": False}},
                     "serverInfo": {"name": "TimbreDeck", "version": "1.0.0"},
-                    "instructions": "Use explicitly selected local WAVs. WAV/ZIP files stay on the server computer."}
+                    "instructions": "Use explicitly selected local media. Call capabilities and models before choosing tools, formats and model IDs. Outputs remain local."}
         if not self.initialized:
             raise RPCError(-32002, "Server not initialized")
         if method == "tools/list":

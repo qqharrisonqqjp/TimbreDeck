@@ -21,11 +21,12 @@ const seedSTS = "seed-vc-tiny"
 const seedBlockSamples = 4800
 
 type stsModel struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Summary string `json:"summary"`
-	Ready   bool   `json:"ready"`
-	Mic     bool   `json:"mic"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Summary   string `json:"summary"`
+	Ready     bool   `json:"ready"`
+	Mic       bool   `json:"mic"`
+	Streaming bool   `json:"streaming"`
 }
 
 var stsCatalogue = []stsModel{
@@ -92,6 +93,7 @@ func (s *studio) resolveSTS(id string) (entry stsModel, root, model string, err 
 		if entry.ID == seedSTS && entry.Ready {
 			st, e := os.Stat(filepath.Join(root, "upstream", "seed-vc", "real-time-gui.py"))
 			entry.Mic = e == nil && st.Mode().IsRegular() && st.Size() > 0
+			entry.Streaming = entry.Mic
 		}
 		model = id
 	}

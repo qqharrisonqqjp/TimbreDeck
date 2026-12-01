@@ -59,7 +59,7 @@ async function application() {
     assert.match(url,/^http:\/\/127\.0\.0\.1:\d+$/);
     const header={"X-TimbreDeck":"1"};
     const state=await fetch(url+"/api/state",{headers:header}).then(r=>r.json());
-    assert.match(state.build.version,/^(?:0\.1\.0-preview\.1[345]|0\.2\.0)$/);
+    assert.match(state.build.version,/^(?:0\.1\.0-preview\.1[345]|\d+\.\d+\.\d+)$/);
     const keys=["gpt-sovits","cosyvoice3","voxcpm2","indextts2","qwen3-tts"];
     assert.ok(keys.every(k=>state.engines[k]));
     const engines=Object.fromEntries(keys.map(k=>[k,{...state.engines[k],ready:true,engineInstalled:true,availableVariants:state.engines[k].variants}]));

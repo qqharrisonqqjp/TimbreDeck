@@ -54,6 +54,8 @@ python -B -X utf8 tools\td_mcp.py `
 | --- | --- |
 | `timbredeck_capabilities` | 查詢本機引擎及功能 |
 | `timbredeck_status` | 查詢聲台和作業狀態 |
+| `timbredeck_models` | 查 ASR、STS 就緒狀態及可選的 GPT‑SoVITS 微調模型 |
+| `timbredeck_cutter` | 剪裁及拼接、對白／背景混音、分軌匯出；見 [Audio Cutter 範例](AI.zh-HK.md#audio-cutter-範例) |
 | `timbredeck_asr` | 指定 WAV 辨識；例如 `{"reference":"demo.wav","language":"en"}` |
 | `timbredeck_synthesize` | 合成 WAV；例如 `{"engine":"gpt-sovits","mode":"clone","text":"Good morning.","language":"en","reference":"demo.wav","transcript":"This is the reference sentence.","reference_language":"en"}` |
 | `timbredeck_clean` | 依序去噪、分離人聲或合併；例如 `{"references":["demo.wav","take2.wav"],"mode":"denoise","gap_ms":150}` |
@@ -61,7 +63,7 @@ python -B -X utf8 tools\td_mcp.py `
 
 `tools/list` 傳回完整參數 schema。相對路徑以 `--input-root` 為準，絕對路徑也必須解析到該目錄之內。工具呼叫不能另指定網址、輸出資料夾或系統指令，也沒有刪除、安裝或訓練入口。首次載入模型可能較慢；工具逐個執行，MCP 並無額外的取消工具，使用中可從聲台管理其作業。
 
-工具結果含 JSON 文字；新版本 MCP 也回傳 `structuredContent`。成功的 WAV 或 ZIP 以產物路徑、大小、類型、SHA-256 和 `file:` URI 表示，較新的 MCP 回應另有 `resource_link`。工具回覆不會附整份檔案。支援資源的客戶端可以用 `resources/list` 列出此會話最近登記的產物，再用 `resources/read` 及原 URI 主動讀取。讀取會重新核對路徑及 SHA-256；每個檔案上限為 8 MiB，二進位內容按 MCP 規格以 Base64 傳送。較大的產物可直接從 `--output-dir` 開啟，再由你選擇是否附加到客戶端。重新啟動 MCP 不會公開輸出資料夾的舊檔案。
+工具結果含 JSON 文字；新版本 MCP 也回傳 `structuredContent`。成功的音訊或 ZIP 以產物路徑、大小、類型、SHA-256 和 `file:` URI 表示，較新的 MCP 回應另有 `resource_link`。工具回覆不會附整份檔案。支援資源的客戶端可以用 `resources/list` 列出此會話最近登記的產物，再用 `resources/read` 及原 URI 主動讀取。讀取會重新核對路徑及 SHA-256；每個檔案上限為 8 MiB，二進位內容按 MCP 規格以 Base64 傳送。較大的產物可直接從 `--output-dir` 開啟，再由你選擇是否附加到客戶端。重新啟動 MCP 不會公開輸出資料夾的舊檔案。
 
 語音及辨識文字來自所選錄音；請先試聽、核對，再使用結果。
 

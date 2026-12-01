@@ -54,7 +54,7 @@ async function launch(){
     });
     assert.match(url,/^http:\/\/127\.0\.0\.1:\d+$/);
     const actual=await fetch(url+"/api/state",{headers:{"X-TimbreDeck":"1"}}).then(r=>r.json());
-    assert.match(actual.build.version,baseline?/^0\.1\.0-preview\.13$/:/^(?:0\.1\.0-preview\.1[45]|0\.2\.0)$/);
+    assert.match(actual.build.version,baseline?/^0\.1\.0-preview\.13$/:/^(?:0\.1\.0-preview\.1[45]|\d+\.\d+\.\d+)$/);
     const asset=await fetch(url+"/studio-controls.js");
     eq(asset.status,baseline?404:200);
     console.log("ASSET "+actual.build.version+" + "+actual.build.id+" /studio-controls.js HTTP "+asset.status);

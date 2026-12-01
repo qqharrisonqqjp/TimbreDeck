@@ -46,8 +46,8 @@ func (s *stsPreview) close(err error) {
 
 func (s *studio) startSTS(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Source, Reference, Model, Replace, AudioName string
-		Streaming                                    bool
+		Source, Reference, Model, Replace, AudioName, VoiceID string
+		Streaming                                             bool
 	}
 	if !decode(w, r, &body) {
 		return
@@ -57,6 +57,18 @@ func (s *studio) startSTS(w http.ResponseWriter, r *http.Request) {
 	if s.busy() {
 		fail(w, 409, "已有作業進行中。")
 		return
+	}
+	if body.VoiceID != "" {
+		if body.Reference != "" {
+			fail(w, 422, "請選擇一個角色或一段目標音色參考，唔可以兩樣都選。")
+			return
+		}
+		profile, err := s.readProfile(body.VoiceID)
+		if err != nil {
+			fail(w, 422, "找不到指定角色。")
+			return
+		}
+		body.Reference = profile.Reference
 	}
 	for _, slot := range []struct {
 		key, label string
@@ -100,7 +112,7 @@ func (s *studio) startSTS(w http.ResponseWriter, r *http.Request) {
 	ack, j, _ := s.reserveLocked(entry.ID, "sts")
 	preview := newSTSPreview(j.ID)
 	s.sts = preview
-	q := request{AudioName: namePart(body.AudioName, "", 52), Engine: entry.ID, Variant: variant, Mode: "voice-convert", SourceSpeech: body.Source, Reference: body.Reference, Speed: 1, STSStreaming: body.Streaming}
+	q := request{AudioName: namePart(body.AudioName, "", 52), Engine: entry.ID, Variant: variant, Mode: "voice-convert", SourceSpeech: body.Source, Reference: body.Reference, VoiceID: body.VoiceID, Speed: 1, STSStreaming: body.Streaming}
 	go func() {
 		ctx, cancel := context.WithTimeout(ack, 10*time.Minute)
 		defer cancel()
