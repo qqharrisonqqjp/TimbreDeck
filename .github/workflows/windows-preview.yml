@@ -1,10 +1,10 @@
-name: Windows portable preview
+name: Windows portable release
 on:
   push:
     branches: [main]
-    paths: ['studio/**', 'cmd/**', 'go.mod', 'tests/**', 'tools/**', 'docs/**', 'Open-TimbreDeck.cmd', '.github/workflows/windows-preview.yml']
+    paths: ['studio/**', 'cmd/**', 'go.mod', 'tests/**', 'tools/**', 'docs/**', 'README.md', 'Open-TimbreDeck.cmd', '.github/workflows/windows-preview.yml']
   pull_request:
-    paths: ['studio/**', 'cmd/**', 'go.mod', 'tests/**', 'tools/**', 'docs/**', 'Open-TimbreDeck.cmd', '.github/workflows/windows-preview.yml']
+    paths: ['studio/**', 'cmd/**', 'go.mod', 'tests/**', 'tools/**', 'docs/**', 'README.md', 'Open-TimbreDeck.cmd', '.github/workflows/windows-preview.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -32,7 +32,9 @@ jobs:
       - shell: pwsh
         run: ./tools/build_windows_release.ps1 -OutputRoot portable-release -SourceCommit $env:GITHUB_SHA
       - shell: pwsh
-        run: ./tests/portable_release.ps1 -ReleaseRoot (Resolve-Path portable-release).Path -TestData "${{ runner.temp }}/TimbreDeckLauncherQA"
+        run: ./tools/archive_source_release.ps1 -ReleaseRoot portable-release -SourceCommit $env:GITHUB_SHA
+      - shell: pwsh
+        run: ./tests/portable_release.ps1 -ReleaseRoot (Resolve-Path portable-release).Path -TestData "${{ runner.temp }}/TimbreDeckLauncherQA" -ExpectedVersion (Get-Content studio/VERSION -Raw).Trim()
       - run: python tests/smoke.py portable-release/TimbreDeck/Start.exe
       - run: python tests/lifecycle.py portable-release/TimbreDeck/Start.exe
       - run: python tests/training_tools.py
@@ -51,20 +53,28 @@ jobs:
         shell: pwsh
         run: |
           $version = (Get-Content studio/VERSION -Raw).Trim()
-          if ($version -notmatch '^\d+\.\d+\.\d+-preview\.\d+$') { throw "Invalid preview version" }
           "version=$version" >> $env:GITHUB_OUTPUT
+          $notes = "docs/releases/$version.zh-HK.md"
+          if (Test-Path -LiteralPath $notes) {
+            Copy-Item -LiteralPath $notes -Destination 'portable-release/RELEASE-NOTES.md'
+          } elseif ($version.Contains('-preview.')) {
+            'Windows x64 聲台預覽版。下載 TimbreDeck-Windows-x64.zip，解壓後雙擊 TimbreDeck.exe，毋須安裝。另附同版未封裝源碼存檔。' | Set-Content -LiteralPath 'portable-release/RELEASE-NOTES.md' -Encoding utf8NoBOM
+          } else { throw "Missing release notes for $version" }
           if ($env:GITHUB_REF -eq 'refs/heads/main') {
             $tag = git ls-remote --refs origin "refs/tags/v$version"
-            if ($LASTEXITCODE -ne 0) { throw "Failed to check whether the preview tag already exists" }
+            if ($LASTEXITCODE -ne 0) { throw "Failed to check whether the release tag already exists" }
             if (-not $tag) { "publish=true" >> $env:GITHUB_OUTPUT }
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-preview
+          name: windows-release
           path: |
             portable-release/TimbreDeck-Windows-x64.zip
+            portable-release/TimbreDeck-${{ steps.version.outputs.version }}-source.zip
             portable-release/SHA256SUMS.txt
-  preview-release:
+            portable-release/RELEASE-NOTES.md
+          if-no-files-found: error
+  publish-release:
     needs: verify
     if: github.ref == 'refs/heads/main' && needs.verify.outputs.publish == 'true'
     runs-on: ubuntu-latest
@@ -73,13 +83,14 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: windows-preview
-      - name: Publish verified launcher
+          name: windows-release
+      - name: Publish verified portable and source packages
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
-          gh release create "v$VERSION" TimbreDeck-Windows-x64.zip SHA256SUMS.txt \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-            --title "TimbreDeck 聲台 v$VERSION" \
-            --notes "Windows x64 聲台預覽版。解壓後雙擊 TimbreDeck.exe；沒有安裝程序，亦不附散裝源碼。只附 2B 示範參考音，不含其他錄音、歷史、引擎或模型權重；可於設定查看版本及建置編號。"
+          flags=(--latest)
+          if [[ "$VERSION" == *-preview.* ]]; then flags=(--prerelease --latest=false); fi
+          gh release create "v$VERSION" TimbreDeck-Windows-x64.zip "TimbreDeck-$VERSION-source.zip" SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" "${flags[@]}" \
+            --title "TimbreDeck 聲台 v$VERSION" --notes-file RELEASE-NOTES.md

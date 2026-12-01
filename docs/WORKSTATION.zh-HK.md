@@ -2,7 +2,7 @@
 
 解壓後雙擊 **TimbreDeck.exe**（舊本機部署嘅 **Open-TimbreDeck.cmd** 仍可使用）；AI 用 **TimbreDeck-AI.exe ensure-running**。兩者使用同一啟動解析器及工作區鎖，會重用已執行的工作室。現有本機版本沿用以前的資料夾，新裝的可攜版預設用套件旁的 `StudioData`。可透過 `TD_STUDIO_DATA` 指定另一個絕對資料夾；可攜版腳本入口和 AI 都承認此設定。
 
-在 **設定 → 關於 TimbreDeck** 或使用 `TimbreDeck-AI.exe status` 可查看相同版本和建置編號。預覽 ZIP 另附可自行匯入的 [2B 示範角色](examples/2B/profile.json) 和 [參考錄音](examples/2B/reference.wav)；其他角色及錄音、生成紀錄、引擎和模型另行保存。免安裝套件已包含 AI CLI／MCP 執行檔，毋須另外安裝 Python。個別語音引擎、模型及 FFmpeg 仍需按功能另備。收工後，只有沒有作業、沒有手動常駐模型、亦沒有客戶端使用的工作室才會閒置退出。
+在 **設定 → 關於 TimbreDeck** 或使用 `TimbreDeck-AI.exe status` 可查看相同版本和建置編號。免安裝 ZIP 另附可自行匯入的 [2B 示範角色](examples/2B/profile.json) 和 [參考錄音](examples/2B/reference.wav)；其他角色及錄音、生成紀錄、引擎和模型另行保存。免安裝套件已包含 AI CLI／MCP 執行檔，毋須另外安裝 Python。個別語音引擎、模型及 FFmpeg 仍需按功能另備。收工後，只有沒有作業、沒有手動常駐模型、亦沒有客戶端使用的工作室才會閒置退出。
 
 ## Audio Cutter 同新版外觀
 

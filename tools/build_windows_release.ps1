@@ -29,7 +29,7 @@ try {
 } finally {$sha.Dispose()}
 $id=$digest.Substring(0,12)
 $version=(Get-Content -LiteralPath (Join-Path $root 'studio/VERSION') -Raw).Trim()
-if ($version -notmatch '^\d+\.\d+\.\d+-preview\.\d+$') { throw "Invalid Studio version" }
+if ($version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-preview\.(0|[1-9][0-9]*))?$') { throw "Invalid Studio version" }
 $stage=Join-Path $output 'TimbreDeck'
 [IO.Directory]::CreateDirectory((Join-Path $stage 'tools')) | Out-Null
 [IO.Directory]::CreateDirectory((Join-Path $stage 'docs')) | Out-Null

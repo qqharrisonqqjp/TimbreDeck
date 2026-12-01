@@ -6,9 +6,9 @@ English | A portable multi-engine speech studio for Windows. Select an engine, t
 
 ## 專案狀態 · Project status
 
-Windows x64 聲台支援語音合成、即時轉換、角色管理、素材清理及 GPT-SoVITS 訓練。各引擎需要獨立的執行環境及權重；已安裝項目與可用模式以工作室回報為準。真實 GPU 測試與替身測試分開列於驗收資料，預覽版 ZIP 本身不含模型或使用者資料。
+Windows x64 聲台支援語音合成、即時轉換、角色管理、素材清理及 GPT-SoVITS 訓練。各引擎需要獨立的執行環境及權重；已安裝項目與可用模式以工作室回報為準。真實 GPU 測試與替身測試分開列於驗收資料，免安裝 ZIP 本身不含模型或使用者資料。
 
-**[下載 Windows 預覽版 / Windows previews](https://github.com/qqharrisonqqjp/TimbreDeck/releases)** · [啟動與工作區 / Getting started](docs/WORKSTATION.zh-HK.md)
+**[下載 Windows 穩定版 / Windows stable releases](https://github.com/qqharrisonqqjp/TimbreDeck/releases/latest)** · [啟動與工作區 / Getting started](docs/WORKSTATION.zh-HK.md) · [未封裝版 / Build from source](https://github.com/qqharrisonqqjp/TimbreDeck/blob/main/docs/BUILD-FROM-SOURCE.zh-HK.md)
 
 The launcher and AI command share the same data directory and running Studio. Open the extracted package with `TimbreDeck.exe`; the exact version and build ID are shown in Settings and by `TimbreDeck-AI.exe status`. Engine runtimes, model weights, audio and project data are separate from the portable package.
 

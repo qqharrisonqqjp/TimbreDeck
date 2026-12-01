@@ -39,7 +39,7 @@ async function run(){
     assert.match(url,/^http:\/\/127\.0\.0\.1:\d+$/);
     const header={"X-TimbreDeck":"1"}, readState=()=>fetch(url+"/api/state",{headers:header}).then(r=>r.json());
     const build=await readState();
-    eq(build.build.version,before?"0.1.0-preview.14":"0.1.0-preview.15");
+    eq(build.build.version,before?"0.1.0-preview.14":fs.readFileSync(path.join(__dirname,"../studio/VERSION"),"utf8").trim());
     const response=await fetch(url+"/workspace-pages.js");
     eq(response.status,before?404:200);
     console.log("ASSET "+build.build.version+" + "+build.build.id+" /workspace-pages.js HTTP "+response.status);

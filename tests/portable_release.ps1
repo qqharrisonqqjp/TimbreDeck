@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$ReleaseRoot,[Parameter(Mandatory=$true)][string]$TestData)
+param([Parameter(Mandatory=$true)][string]$ReleaseRoot,[Parameter(Mandatory=$true)][string]$TestData,[string]$ExpectedVersion="")
 $ErrorActionPreference='Stop'
 if(Test-Path -LiteralPath $TestData){throw 'Use a new test data folder'}
 $zip=Join-Path $ReleaseRoot 'TimbreDeck-Windows-x64.zip'
@@ -17,6 +17,7 @@ $extracted=Join-Path $TestData '可攜式 Windows 驗收'
 Expand-Archive -LiteralPath $zip -DestinationPath $extracted
 $stage=Join-Path $extracted 'TimbreDeck'
 $manifest=Get-Content -LiteralPath (Join-Path $stage 'build.json') -Raw | ConvertFrom-Json
+if($ExpectedVersion -and $manifest.version -ne $ExpectedVersion){throw 'Unexpected version in portable manifest'}
 if(Compare-Object ($allowed|Sort-Object) ($manifest.files.PSObject.Properties.Name|Sort-Object) -CaseSensitive){
   throw 'Manifest does not match the executable-only package allowlist'
 }
@@ -49,8 +50,9 @@ try{
   if($LASTEXITCODE -or !$headless.ok -or $headless.url -ne $visible.url){throw 'CLI launched a second Studio'}
   $browser=Invoke-RestMethod -Uri ($visible.url+'/api/state') -TimeoutSec 10
   $ai=& $exe status | ConvertFrom-Json
-  if($LASTEXITCODE -or $browser.build.id -ne $manifest.id -or $ai.build.id -ne $manifest.id -or $browser.build.version -ne $ai.build.version){
-    throw 'GUI and CLI have different build IDs'
+  if($LASTEXITCODE -or $browser.build.id -ne $manifest.id -or $ai.build.id -ne $manifest.id -or
+     $browser.build.version -ne $manifest.version -or $ai.build.version -ne $manifest.version){
+    throw 'Studio and CLI do not match the packaged build'
   }
   "PASS: extracted TimbreDeck.exe and CLI share 1 process; $($ai.build.version) + $($ai.build.id); no system Python"
   $caps=& $exe capabilities | ConvertFrom-Json
