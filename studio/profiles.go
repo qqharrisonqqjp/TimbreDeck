@@ -10,14 +10,15 @@ import (
 )
 
 type voiceProfile struct {
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	Reference     string   `json:"reference"`
-	Transcript    string   `json:"transcript"`
-	Language      string   `json:"language"`
-	ModelProject  string   `json:"modelProject,omitempty"`
-	ModelProjects []string `json:"modelProjects,omitempty"`
-	Avatar        string   `json:"avatar,omitempty"`
+	ID            string            `json:"id"`
+	Name          string            `json:"name"`
+	Reference     string            `json:"reference"`
+	Transcript    string            `json:"transcript"`
+	Language      string            `json:"language"`
+	ModelProject  string            `json:"modelProject,omitempty"`
+	ModelProjects []string          `json:"modelProjects,omitempty"`
+	ModelDefaults map[string]string `json:"modelDefaults,omitempty"`
+	Avatar        string            `json:"avatar,omitempty"`
 }
 
 func (s *studio) profilePath(id string) string {
@@ -42,7 +43,11 @@ func (s *studio) readProfile(id string) (voiceProfile, error) {
 func (profile *voiceProfile) normalizeModels() {
 	var out []string
 	seen := make(map[string]bool)
-	for _, key := range append([]string{profile.ModelProject}, profile.ModelProjects...) {
+	keys := append([]string{profile.ModelProject}, profile.ModelProjects...)
+	for _, variant := range engineCatalog["gpt-sovits"].Variants {
+		keys = append(keys, profile.ModelDefaults[variant])
+	}
+	for _, key := range keys {
 		if hexID(key, 32) && !seen[key] {
 			seen[key] = true
 			out = append(out, key)
@@ -103,16 +108,35 @@ func (s *studio) saveProfile(w http.ResponseWriter, r *http.Request) {
 		fail(w, 422, "找不到角色頭像。")
 		return
 	}
-	if len(profile.ModelProjects) > 32 || (profile.ModelProject != "" && !hexID(profile.ModelProject, 32)) {
+	if len(profile.ModelProjects) > 32 || len(profile.ModelDefaults) > len(engineCatalog["gpt-sovits"].Variants) || (profile.ModelProject != "" && !hexID(profile.ModelProject, 32)) {
 		fail(w, 422, "每個角色最多連結 32 個微調模型。")
 		return
 	}
+	for variant, model := range profile.ModelDefaults {
+		if trainingRevision(variant) == "" || (model != "" && !hexID(model, 32)) {
+			fail(w, 422, "角色預設的 GPT-SoVITS 版本或模型編號不正確。")
+			return
+		}
+	}
 	profile.normalizeModels()
+	if len(profile.ModelProjects) > 32 {
+		fail(w, 422, "每個角色最多連結 32 個微調模型。")
+		return
+	}
 	s.files.Lock()
 	defer s.files.Unlock()
+	modelVariants := make(map[string]string, len(profile.ModelProjects))
 	for _, model := range profile.ModelProjects {
-		if _, err := s.loadTrainedModel(model); err != nil {
+		entry, err := s.loadTrainedModel(model)
+		if err != nil {
 			fail(w, 422, "找不到其中一個微調模型，請先移除失效的連結。")
+			return
+		}
+		modelVariants[model] = entry.Model
+	}
+	for variant, model := range profile.ModelDefaults {
+		if model != "" && modelVariants[model] != variant {
+			fail(w, 422, "角色預設的微調權重與 GPT-SoVITS 版本不符。")
 			return
 		}
 	}
@@ -171,10 +195,20 @@ func (s *studio) resolveProfile(q *request) (string, error) {
 	if q.RefLang == "" {
 		q.RefLang = profile.Language
 	}
-	if q.Engine == "gpt-sovits" && q.ModelProject == "" && !q.UseBaseModel && profile.ModelProject != "" {
-		// A removed fine-tune must not prevent using the voice's reference.
-		if m, err := s.loadTrainedModel(profile.ModelProject); err == nil && (m.Model == q.Variant || (q.Variant == "" && m.Model == "v2Pro")) {
-			q.ModelProject = profile.ModelProject
+	if q.Engine == "gpt-sovits" && q.ModelProject == "" && !q.UseBaseModel {
+		variant := q.Variant
+		if variant == "" {
+			variant = "v2Pro"
+		}
+		key, explicit := profile.ModelDefaults[variant]
+		if !explicit {
+			key = profile.ModelProject // Existing roles keep their old default on its matching variant.
+		}
+		// Empty explicitly means base. A missing or different variant never loads weights.
+		if key != "" {
+			if m, err := s.loadTrainedModel(key); err == nil && m.Model == variant {
+				q.ModelProject = key
+			}
 		}
 	}
 	return profile.Name, nil

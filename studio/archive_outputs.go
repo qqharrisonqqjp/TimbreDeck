@@ -68,6 +68,9 @@ func (s *studio) archiveCandidates() (archivePlan, []archiveItem, error) {
 					continue
 				}
 				model, name, files = x.Mode, x.exportStem(), []string{"clean.wav"}
+				if x.Secondary != "" {
+					files = append(files, x.Secondary+".wav")
+				}
 			case autoDatasetDir:
 				if _, ok := s.readAutoDataset(key); !ok {
 					continue
@@ -91,6 +94,9 @@ func (s *studio) archiveCandidates() (archivePlan, []archiveItem, error) {
 					return plan, nil, errors.New("輸出檔案位置不符，未作任何清理。")
 				}
 				ext := filepath.Ext(file)
+				if group == cleanOutputDir && file != "clean.wav" {
+					ext = "_" + file
+				}
 				// Unique for identical names, also across reruns.
 				entry := namePart(model, "未知模型", 38) + "/" + namePart(name, "輸出", 87) + "_" + key + ext
 				items = append(items, archiveItem{src, entry, info})

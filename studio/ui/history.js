@@ -100,7 +100,7 @@ function outputCard(x, redraw) {
     items.push(exportFile(x.parts>0 ? "下載 "+x.parts+" 段 WAV（ZIP）":"下載分段 WAV（ZIP）",
       wavURL+"/parts",outputExportName(x),".zip"));
   }
-  return card(title,el("p",{className:"meta"},
+  return pageDesk.tile("",title,"",el("p",{className:"meta"},
     [(Number.isNaN(date.getTime())?"日期未記錄":date.toLocaleString("zh-HK")),
       displaySeconds(x.seconds,1),x.sampleRate ? x.sampleRate+" Hz":""].filter(Boolean).join("　")),
     ...((x.voiceName || x.fineTuneName) ? [hint([x.voiceName,x.fineTuneName].filter(Boolean).join(" · "))] : []),
@@ -115,15 +115,13 @@ function mountHistory() {
   s.rows.clear();s.nodes.clear();
   s.list=box("history-list");
   s.counter=el("p",{className:"hint",role:"status"},"正在讀取輸出…");
-  s.engines=select({"":"所有引擎"},s.engine,v=>{s.engine=v;paintHistory();});
+  s.engines=select({"":"所有引擎"},s.engine,v=>{s.engine=v;paintHistory();},"history-engine");
   const search=el("input",{type:"search",placeholder:"搜尋台詞、角色或型號",value:s.query,
     oninput:e=>{s.query=e.target.value;paintHistory();}});
-  s.root=box("stack",
-    card("搜尋及比較",box("row",field("搜尋",search),
-      field("類別",select({all:"全部",tts:"語音合成",sts:"STS",zip:"分段 ZIP"},s.kind,v=>{s.kind=v;paintHistory();})),
-      field("引擎",s.engines)),s.counter),
-    s.list);
-  $("work").replaceChildren(s.root);
+  s.root=pageDesk.layout("history",pageDesk.tile("01","搜尋及比較","選兩筆紀錄加入比較，會保留喺列表最前。",
+    box("ws-history-filters",field("搜尋",search),field("類別",select({all:"全部",tts:"語音合成",sts:"STS",zip:"分段 ZIP"},
+      s.kind,v=>{s.kind=v;paintHistory();},"history-kind")),field("引擎",s.engines)),s.counter),s.list);
+  $("work").replaceChildren(s.root);pageDesk.enhance(s.root);
 }
 function paintHistory() {
   const s=historyState;
@@ -141,7 +139,7 @@ function paintHistory() {
     if(!node && show) {
       node=outputCard(x,paintHistory);
       s.nodes.set(x.id,node);
-      s.list.append(node);
+      s.list.append(node);pageDesk.enhance(node);
     }
     if(!node)return;
     node.hidden=!show;
@@ -172,7 +170,7 @@ function historyFilters() {
   const names=[...new Set([...s.rows.values()].map(x=>x.input?.engine).filter(Boolean))];
   s.engines.replaceChildren(new Option("所有引擎",""),...names.map(k=>new Option(engineName(k),k)));
   if(s.engine&&!names.includes(s.engine))s.engine="";
-  s.engines.value=s.engine;
+  s.engines.value=s.engine;studioControls.sync(s.engines);
 }
 async function history(newID="") {
   const s=historyState, mark=renderID;

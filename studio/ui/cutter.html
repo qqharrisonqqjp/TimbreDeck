@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="zh-HK" data-theme="warm">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+
+  <title>Audio Cutter · TimbreDeck 聲台</title>
+  <link rel="stylesheet" href="/cutter-base.css">
+  <link rel="stylesheet" href="/cutter-themes.css">
+  <link rel="stylesheet" href="/cutter-editor.css">
+  <link rel="stylesheet" href="/cutter-live.css">
+</head>
+<body>
+  <a class="skip" href="#timeline-title">跳到時間軸</a>
+  <header class="topbar">
+    <div class="frame topbar-in">
+      <span class="cutter-label">音訊剪輯 <small>／ AUDIO EDITOR</small></span>
+      <div class="top-actions">
+        <button type="button" class="icon-button motion-button" id="motion" aria-pressed="false" aria-label="減少動效" title="減少動效"><i data-icon="motion"></i></button>
+        <button type="button" class="icon-button motion-button sound-trigger" id="sound-open" data-pop="sound" aria-label="介面音效設定" title="介面音效設定"><i data-icon="speaker"></i></button>
+        <button type="button" class="button primary" id="export-open" data-pull data-pop="export"><span>匯出</span><i data-icon="up-right"></i></button>
+      </div>
+    </div>
+  </header>
+
+  <main class="frame main" id="cutter-main">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <div class="eyebrow"><span></span> 聲台工作區 <b></b> 音訊剪輯</div>
+        <h1 id="hero-title">Audio Cutter<span>.</span></h1>
+        <p>對白、背景，各自一軌。喺同一個時間點比較同編輯。</p>
+      </div>
+      <div class="hero-art" id="hero-art" aria-hidden="true">
+        <div class="paper-wave">
+          <small><i data-icon="link"></i> 分軌同步</small><span class="paper-index">01—02</span>
+          <div class="art-wave art-wave-one" id="art-wave-one"></div><div class="art-wave art-wave-two" id="art-wave-two"></div>
+          <span class="art-cross"></span><span class="art-dot"></span>
+        </div>
+      </div>
+    </section>
+
+    <section class="workbench" id="workbench" aria-label="音訊剪輯工作區">
+      <div class="bench-head">
+        <div class="project">
+          <span class="project-icon"><i data-icon="wave"></i></span>
+          <div><h2 id="project-title">未命名剪接</h2><p>本機專案 <span></span> 雙軌剪輯</p></div>
+        </div>
+        <div class="bench-actions">
+          <button class="draft-chip status-anchor" id="draft-open" type="button" aria-label="儲存剪接專案" aria-expanded="false" aria-controls="island"><span class="status-fill"></span><i data-icon="draft"></i><span id="draft-label">儲存專案</span></button>
+          <button class="job-chip status-anchor" id="job-open" type="button" aria-label="作業狀態" aria-haspopup="dialog" aria-expanded="false" aria-controls="island"><span class="status-fill" id="job-fill"></span><span class="job-indicator"><i data-icon="dot"></i></span><span id="job-label">未有作業</span><span id="job-pct" aria-hidden="true" class="num-window"><span></span></span><i class="job-chevron" data-icon="chevron-down"></i></button>
+          <button class="button secondary" type="button" id="import-open" data-pop="import"><i data-icon="plus"></i><span>匯入素材</span></button>
+          <button class="button accent" type="button" id="split-open" data-pull data-pop="split"><i data-icon="layers"></i><span>分離對白／背景</span></button>
+        </div>
+      </div>
+
+      <div class="bench-body" id="bench-body">
+        <aside class="inspector" id="inspector" aria-labelledby="inspector-title">
+          <div class="inspector-head"><h2 id="inspector-title">片段工具</h2><span>只調整所選片段</span></div>
+          <div id="selection" class="selection">
+            <span class="clip-icon" id="selection-icon"><i data-icon="wave"></i></span>
+            <span class="selection-text"><strong id="selection-name">對白 02</strong><small id="selection-meta">01 對白軌 · 本機專案</small></span>
+            <span class="selection-code" id="selection-code">A02</span>
+          </div>
+          <div class="segments" id="inspector-tabs" role="tablist" aria-label="片段工具類別">
+            <span class="segment-pill" aria-hidden="true"></span>
+            <span class="segment-contrast" aria-hidden="true"><span><i data-icon="simple"></i>片段</span><span><i data-icon="sliders"></i>效果</span></span>
+            <button type="button" id="tab-edit" role="tab" aria-selected="true" aria-controls="view-edit" data-tab="edit"><i data-icon="simple"></i>片段</button>
+            <button type="button" id="tab-fx" role="tab" aria-selected="false" aria-controls="view-fx" data-tab="fx" tabindex="-1"><i data-icon="sliders"></i>效果</button>
+          </div>
+
+          <div id="view-edit" class="inspector-view" role="tabpanel" aria-labelledby="tab-edit">
+            <div class="readouts">
+              <div><span>開始位置</span><output id="clip-start">—</output></div>
+              <div><span>結束位置</span><output id="clip-end">—</output></div>
+            </div>
+            <div class="gap-settings">
+              <div class="gap-field"><label for="gap-before" id="gap-before-label">前段留白</label><span><input type="number" id="gap-before" min="0" max="360" step="0.01" value="0.40" inputmode="decimal" aria-describedby="gap-help"><b aria-hidden="true">秒</b></span></div>
+              <small id="gap-help">輸入秒數後按 Enter；唔會推開下一段。</small>
+              <output id="gap-after">後方留白：0.70 秒</output>
+            </div>
+            <div class="slider-row">
+              <label for="fade-in">淡入</label><output id="fade-in-out" for="fade-in">0.20 s</output>
+              <input id="fade-in" data-slider="fadeIn" type="range" min="0" max="2" step="0.01" value="0.2">
+            </div>
+            <div class="slider-row">
+              <label for="fade-out">淡出</label><output id="fade-out-out" for="fade-out">0.40 s</output>
+              <input id="fade-out" data-slider="fadeOut" type="range" min="0" max="2" step="0.01" value="0.4">
+            </div>
+            <div class="inspector-note"><i data-icon="info"></i> 淡入淡出同音量包絡會跟住試聽同匯出。</div>
+          </div>
+          <div id="view-fx" class="inspector-view effects" role="tabpanel" aria-labelledby="tab-fx" hidden>
+            <p class="fx-intro">揀效果、調參數，再套用到所選片段。</p>
+            <div class="fx-list" id="fx-list"></div>
+            <div class="fx-setting" id="fx-setting" hidden></div>
+          </div>
+        </aside>
+
+        <div class="divider" id="divider" role="separator" aria-label="調整片段工具寬度" aria-orientation="vertical" aria-controls="inspector" tabindex="0" aria-valuenow="280" aria-valuemin="246" aria-valuemax="365"></div>
+
+        <section class="editor" aria-labelledby="timeline-title">
+          <div class="timeline-head">
+            <div class="timeline-title"><h2 id="timeline-title" tabindex="-1">時間軸</h2><span class="sync-chip" title="對白同背景用同一時間尺及播放線"><i data-icon="link"></i> 共用時間軸</span></div>
+            <div class="zoom" role="group" aria-label="時間軸縮放">
+              <button class="icon-button" type="button" id="zoom-out" aria-label="縮小時間軸" title="縮小"><i data-icon="minus"></i></button>
+              <button id="zoom-reset" type="button" aria-label="重設時間軸縮放" title="回到 100%"><span id="zoom-value">100%</span></button>
+              <button class="icon-button" type="button" id="zoom-in" aria-label="放大時間軸" title="放大"><i data-icon="plus"></i></button>
+            </div>
+          </div>
+
+          <div class="timeline-toolbar" aria-label="時間軸剪接工具">
+            <div class="edit-modes" role="group" aria-label="剪接模式">
+              <button type="button" class="edit-mode" id="tool-move" data-edit-mode="move" aria-pressed="true" aria-keyshortcuts="V" title="選取或拖曳片段（V）"><i data-icon="pointer"></i><span>移動</span><kbd>V</kbd></button>
+              <button type="button" class="edit-mode" id="tool-cut" data-edit-mode="cut" aria-pressed="false" aria-keyshortcuts="C" title="點一下片段就切開（C）"><i data-icon="scissors"></i><span>切開</span><kbd>C</kbd></button>
+            </div>
+            <button type="button" class="edit-snap" id="snap" aria-pressed="true" title="拖曳到附近會貼齊；按住 Shift 可暫停吸附"><i data-icon="magnet"></i><span>吸附</span></button>
+            <div class="history-tools" role="group" aria-label="剪接歷程">
+              <button class="icon-button" type="button" id="edit-undo" aria-label="復原剪接" title="復原剪接（Ctrl+Z）" aria-keyshortcuts="Control+Z" disabled><i data-icon="undo"></i></button>
+              <button class="icon-button" type="button" id="edit-redo" aria-label="重做剪接" title="重做剪接（Ctrl+Shift+Z）" aria-keyshortcuts="Control+Shift+Z" disabled><i data-icon="redo"></i></button>
+            </div>
+            <button class="edit-snap" type="button" id="trim-left" title="裁掉所選片段喺播放頭左邊嘅部分">裁左</button>
+            <button class="edit-snap" type="button" id="trim-right" title="裁掉所選片段喺播放頭右邊嘅部分">裁右</button>
+            <div class="edit-clipboard" role="group" aria-label="片段剪貼簿">
+              <button class="edit-snap" type="button" id="copy-clip" title="複製所選片段（Ctrl+C）" aria-keyshortcuts="Control+C">複製</button>
+              <button class="edit-snap" type="button" id="paste-clip" title="貼上到播放頭或第一個空位（Ctrl+V）" aria-keyshortcuts="Control+V">貼上</button>
+              <button class="edit-snap" type="button" id="remove-clip" title="刪除所選片段；保留時間軸空位（Delete 或 Backspace）" aria-keyshortcuts="Delete Backspace">刪除</button>
+            </div>
+          </div>
+          <div class="timeline-hint" id="edit-hint" aria-hidden="true"><i data-icon="info"></i><span id="edit-hint-text">拖片段調位置，空位會顯示留白秒數。</span></div>
+
+          <div class="editor-body">
+            <div class="track-headers" aria-label="音軌名稱及控制">
+              <div class="track-menu"><span>音軌</span><span class="track-menu-hint">02</span></div>
+              <div class="track-header" data-kind="voice">
+                <div class="track-title"><span class="track-icon"><i data-icon="mic"></i></span><span><strong>對白</strong><small>TRACK 01</small></span></div>
+                <div class="track-controls"><button type="button" data-track="voice" data-track-option="mute" aria-label="對白靜音" aria-pressed="false" title="靜音">靜</button><button type="button" data-track="voice" data-track-option="solo" aria-label="對白獨奏" aria-pressed="false" title="獨奏">獨</button></div>
+              </div>
+              <div class="track-header" data-kind="back">
+                <div class="track-title"><span class="track-icon"><i data-icon="music"></i></span><span><strong>背景</strong><small>TRACK 02</small></span></div>
+                <div class="track-controls"><button type="button" data-track="back" data-track-option="mute" aria-label="背景靜音" aria-pressed="false" title="靜音">靜</button><button type="button" data-track="back" data-track-option="solo" aria-label="背景獨奏" aria-pressed="false" title="獨奏">獨</button></div>
+              </div>
+            </div>
+            <div class="timeline-scroll" id="timeline-scroll">
+              <div class="timeline-grid" id="timeline-grid">
+                <div class="ruler" id="ruler" role="slider" tabindex="0" aria-label="試聽位置" aria-valuemin="0" aria-valuemax="42" aria-valuenow="11.8" aria-valuetext="00:11.80"></div>
+                <div class="lanes">
+                  <div class="lane" id="lane-voice" data-track-zone="voice" role="group" aria-label="上方音軌：對白"></div>
+                  <div class="lane" id="lane-back" data-track-zone="back" role="group" aria-label="下方音軌：背景"></div>
+                </div>
+                <div id="edit-marker" class="edit-marker" hidden aria-hidden="true"><span id="edit-marker-label"></span></div>
+                <div class="playhead" id="playhead" aria-hidden="true"><span></span></div>
+              </div>
+            </div>
+            <div class="drop-overlay" id="drop-overlay" hidden aria-hidden="true"><div><i data-icon="upload"></i><strong>放低匯入音軌</strong><span>可放到對白軌或者背景軌</span></div></div>
+          </div>
+
+          <div id="cutter-notice" class="cutter-notice" role="status" hidden></div>
+          <div class="transport">
+            <div class="transport-main">
+              <button type="button" class="icon-button" id="restart" title="回到開頭" aria-label="回到時間軸開頭"><i data-icon="restart"></i></button>
+              <button type="button" class="play" id="play" aria-label="試聽" aria-pressed="false" aria-keyshortcuts="Space" title="試聽／暫停（空格鍵）"><i data-icon="play"></i></button>
+              <div class="timecode" aria-hidden="true"><span id="time-current">00:11.80</span><span class="time-sep">/</span><span id="time-end">00:36.00</span></div>
+            </div>
+            <span class="transport-label"><span></span>本機試聽</span>
+          </div>
+        </section>
+      </div>
+      <div class="bench-footer"><span><i data-icon="link"></i> 對白喺上，背景喺下・可獨立剪接</span><span><i data-icon="info"></i> 原檔唔會覆蓋；離開前可儲存專案</span></div>
+    </section>
+
+    <footer class="bottom">
+      <div class="bottom-hint"><kbd>V</kbd> 移動 <span>·</span> <kbd>C</kbd> 切開 <span>·</span> <kbd>Space</kbd> 播放／暫停 <span>·</span> <kbd>Ctrl+C</kbd> / <kbd>Ctrl+V</kbd> 複製／貼上 <span>·</span> <kbd>Delete</kbd> / <kbd>Backspace</kbd> 刪除 <span>·</span> <kbd>Ctrl+Z</kbd> 復原</div>
+      <div class="dock-cluster" id="dock-cluster">
+        <div class="dock" id="dock">
+          <nav class="dock-row" id="dock-row" aria-label="快速工具">
+            <span class="dock-pill" id="dock-pill" aria-hidden="true"></span>
+            <button type="button" class="dock-item" data-dock="edit" aria-pressed="true"><span class="dock-glyph"><i data-icon="pointer"></i></span><span class="dock-text">片段</span></button>
+            <button type="button" class="dock-item" data-dock="fx" aria-pressed="false"><span class="dock-glyph"><i data-icon="sliders"></i></span><span class="dock-text">效果</span></button>
+            <button type="button" class="dock-item" data-dock="layers" aria-pressed="false" data-pop="split"><span class="dock-glyph"><i data-icon="layers"></i></span><span class="dock-text">分軌</span></button>
+          </nav>
+          <div class="dock-grid" id="dock-grid" role="group" aria-label="更多片段工具" inert>
+            <button type="button" class="tool-tile" data-tool="cut"><i data-icon="scissors"></i><span>切開工具</span></button>
+            <button type="button" class="tool-tile" data-tool="fade"><i data-icon="shape"></i><span>淡入淡出</span></button>
+            <button type="button" class="tool-tile" data-tool="envelope"><i data-icon="gain"></i><span>音量包絡</span></button>
+            <button type="button" class="tool-tile" data-tool="eq"><i data-icon="equalize"></i><span>等化器</span></button>
+            <button type="button" class="tool-tile" data-tool="clean"><i data-icon="spark"></i><span>去除雜聲</span></button>
+            <button type="button" class="tool-tile" data-tool="draft"><i data-icon="draft"></i><span>儲存專案</span></button>
+          </div>
+        </div>
+        <button type="button" class="dock-toggle" id="tools-open" aria-controls="dock-grid" aria-expanded="false" aria-label="更多工具" title="更多工具"><span class="dock-glyph"><i data-icon="plus"></i></span></button>
+      </div>
+      <div class="bottom-meta"><span>本機工作區</span><strong>Audio Cutter</strong></div>
+    </footer>
+  </main>
+
+  <div id="popover" class="popover" role="dialog" aria-labelledby="pop-title" tabindex="-1" hidden><div id="pop-surface" class="pop-surface"><div id="pop-inner" class="pop-inner"></div></div></div>
+  <div id="island" class="island" role="dialog" aria-labelledby="island-title" tabindex="-1" hidden><div id="island-inner" class="island-inner"></div></div>
+  <div class="announce" id="announce" role="status" aria-live="polite" aria-atomic="true"></div>
+  <script src="/cutter-model.js"></script>
+  <script src="/ui-sounds.js"></script>
+  <script src="/cutter-media.js"></script>
+  <script src="/cutter.js"></script>
+</body>
+</html>

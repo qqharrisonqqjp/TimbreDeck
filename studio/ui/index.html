@@ -6,6 +6,11 @@
     <title>TimbreDeck 聲台</title>
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/workstation.css" />
+    <link rel="stylesheet" href="/studio-design.css" />
+    <link rel="stylesheet" href="/synthesis-workspace.css" />
+    <link rel="stylesheet" href="/studio-controls.css" />
+    <link rel="stylesheet" href="/voice-workspaces.css" />
+    <link rel="stylesheet" href="/workspace-pages.css" />
     <link rel="icon" href="/mark.svg" />
     <script defer src="/sts-mic.js"></script>
     <script defer src="/app.js"></script>
@@ -14,6 +19,12 @@
     <script defer src="/history.js"></script>
     <script defer src="/arena.js"></script>
     <script defer src="/shell.js"></script>
+    <script defer src="/ui-sounds.js"></script>
+    <script defer src="/studio-design.js"></script>
+    <script defer src="/studio-controls.js"></script>
+    <script defer src="/synthesis-workspace.js"></script>
+    <script defer src="/voice-workspaces.js"></script>
+    <script defer src="/workspace-pages.js"></script>
     <script defer src="/start.js"></script>
   </head>
   <body>
@@ -24,11 +35,11 @@
           <span class="mark" aria-hidden="true">▮▥</span>TimbreDeck
           <small>聲台</small>
         </div>
-        <button id="engine-open" type="button" aria-haspopup="dialog">選擇引擎</button>
+        <span id="engine-header-home"><button id="engine-open" type="button" aria-haspopup="dialog" aria-controls="engine-dialog" aria-expanded="false">選擇引擎</button></span>
       </div>
     </header>
     <dialog id="engine-dialog" aria-labelledby="engine-dialog-name">
-      <div class="row"><h2 id="engine-dialog-name">選擇合成引擎</h2><form method="dialog"><button type="submit">關閉</button></form></div>
+      <div class="row"><h2 id="engine-dialog-name">選擇合成引擎</h2><form method="dialog"><button id="engine-dialog-close" type="submit">關閉</button></form></div>
       <nav id="switcher" aria-label="引擎切換"></nav>
     </dialog>
     <dialog id="studio-exit-dialog" class="studio-dialog" aria-labelledby="exit-title" aria-describedby="exit-description">
@@ -46,13 +57,18 @@
       <div class="headline studio-hero">
         <div id="hero-depth" aria-hidden="true"></div>
         <div>
+          <div id="studio-kicker" aria-hidden="true"></div>
           <h1 id="title" tabindex="-1"></h1>
           <p id="subtitle"></p>
         </div>
         <span id="state" class="state"></span>
+        <div id="synth-hero-controls" hidden></div>
+        <div id="voice-hero-tools" hidden></div>
+        <div id="page-hero-tools" hidden></div>
       </div>
       <div id="notice" role="status"></div>
       <section id="work"></section>
+      <section id="cutter-pane" aria-label="音訊剪輯工作區" hidden></section>
       <p id="saved" role="status"></p>
     </main>
     </div>

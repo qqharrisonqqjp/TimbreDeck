@@ -130,12 +130,10 @@ function autoDatasetPanel() {
   const choice = asrModelPicker(v => { datasetState.asrModel=v; }, datasetState.asrModel ?? asrChoice, "一鍵流程辨識模型");
   choice.hidden = !datasetState.transcribe;
   const settings = trainingSettings("quick", datasetState, "說話者名稱");
-  const section = card("GPT-SoVITS 一鍵訓練",
+  const section=pageDesk.tile("02","GPT-SoVITS 一鍵訓練","匯入本機素材，揀需要嘅前處理，再出資料集或直接微調。",
     hint("「一鍵生成及訓練」會準備資料並微調 GPT 和 SoVITS；「只建立資料集」只輸出資料，不會訓練。兩者都只用下方選取的錄音。"),
-    field("選取訓練錄音（可選多個）", el("input", {
-      type: "file", accept: mediaAccept, multiple: true, id: "dataset-files-input",
-      onchange: (e) => importDatasetClips(e.target).catch(notice),
-    })),
+    pageDesk.fileWell(el("input",{type:"file",accept:mediaAccept,multiple:true,id:"dataset-files-input",
+      onchange:e=>importDatasetClips(e.target).catch(notice)}),"選取訓練錄音（可選多個）","WAV · MP3 · MP4 · M4A · AAC · MOV"),
     el("ol", { id: "dataset-files", className: "dataset-files", "aria-label": "已選訓練錄音" }),
     box("row",
       field("訓練錄音語言", select(datasetLanguages, datasetState.language, (v) => { datasetState.language = v; }, "dataset-language")),
@@ -210,6 +208,7 @@ function toggleTrainingSettings(scope, ui, open) {
   ui.settingsOpen = open;
   trigger.setAttribute("aria-expanded", String(open));
   options.hidden = !open;
+  if(open)pageDesk.reveal(options);
   // On a long manual project, the closed toolbar might be stuck far below its original position.
   if (open && (trigger.getBoundingClientRect().top < 12 || options.getBoundingClientRect().top > innerHeight-120)) {
     trigger.scrollIntoView({block:"start",behavior:"auto"});
@@ -266,10 +265,13 @@ async function selectImportedProject(project) {
 
 function activateTrainingView(key) {
   if(key!=="manual")clearTrainingPreviews();
+  const last=trainingState.view;
   trainingState.view=key;
+  const switcher=$("training-switcher");if(switcher)switcher.dataset.active=key;
   if($("training-quick")) $("training-quick").hidden=key!=="quick";
   if($("training-manual")) $("training-manual").hidden=key!=="manual";
   for(const v of ["quick","manual"]) $("training-view-"+v)?.setAttribute("aria-pressed",String(key===v));
+  if(last!==key)pageDesk.reveal($("training-"+key));
 }
 
 async function training() {
@@ -279,14 +281,19 @@ async function training() {
   manual.id = "training-manual";
   const quick=autoDatasetPanel();
   quick.id="training-quick";
-  const chooser=box("segmented",
+  const chooser=box("segmented ws-training-switch",
     btn("快速訓練",()=>activateTrainingView("quick"),{id:"training-view-quick"}),
     btn("手動校對",()=>activateTrainingView("manual"),{id:"training-view-manual"}));
-  const target=select(trainingVersions,trainingVariant,value=>{trainingVariant=value;training().catch(notice)},"training-variant");
+  chooser.id="training-switcher";
+  const target=select(trainingVersions,trainingVariant,value=>{
+    trainingVariant=value;training().catch(notice);studioControls.focus("training-variant");
+  },"training-variant");
   target.disabled=jobActive(currentJob)||datasetState.submitting;
-  $("work").replaceChildren(box("training-variant-header",chooser,field("訓練模型",target)),quick,manual,
-    hint("資料集可共用；特徵及微調權重按版本生成。Dev／Turbo 權重不可混用，V5 需對應底模。"),
-    card("訓練結果",el("div",{id:"training-runs"})));
+  const setup=pageDesk.tile("01","訓練流程","同一份資料集可共用；權重按底模版本分開。",
+    box("ws-training-setup",chooser,field("訓練模型",target)));
+  const page=pageDesk.layout("training",setup,quick,manual,pageDesk.tile("03","訓練結果",
+    "按作業查看狀態、資料集同微調模型。",el("div",{id:"training-runs"})));
+  $("work").replaceChildren(page);pageDesk.enhance(page);
   activateTrainingView(trainingState.view || (reviewRead("selected")?"manual":"quick"));
   drawDatasetFiles();
   loadDatasetHistory(mark);
@@ -359,7 +366,7 @@ function drawManualTraining() {
   if (!host || panel() !== "training" || arenaOpen) return;
   clearTrainingPreviews();
   const project = trainingProject;
-  const list = card("手動訓練專案", box("actions",
+  const list=pageDesk.tile("02","手動訓練專案","新增、匯入資料集，或返去上次嘅校對專案。",box("actions",
     btn("新增專案",()=>{if(discardTrainingChanges()){selectProject(null);drawManualTraining();}},
       {className: project ? "" : "primary", disabled:!!trainingLocked(project)}),
     btn("匯入資料集 ZIP",pickDataZip,{disabled:!!trainingLocked(project)})),
@@ -369,7 +376,7 @@ function drawManualTraining() {
         if(chosen && discardTrainingChanges()){selectProject(chosen);}
         drawManualTraining();
       },"training-select"))] : [hint("可從上方一鍵資料集歷史匯入，亦可直接新增原始錄音。")]));
-  if (!project) { host.replaceChildren(list); return; }
+  if(!project){host.replaceChildren(list);pageDesk.enhance(host);return;}
   const disabled = !!trainingLocked(project);
   const summary = el("p", {id:"training-summary", className:"hint", role:"status"});
   const name = el("input", {type:"text", value:project.name, maxLength:80, oninput:e=>{
@@ -393,10 +400,9 @@ function drawManualTraining() {
     },{id:"training-export"})),settings.options,summary,
     box("actions review-conflict",btn("另存草稿副本",copyReview),btn("載入已儲存版本",reloadReview)));
   bar.querySelector(".review-conflict").hidden=!reviewDraft.conflict;
-  const editor = card("片段校對",
-    hint("每段錄音可獨立重切、試聽、辨識與編輯。選「用於訓練」才會納入；剔除不會刪原檔。"),
+  const editor=pageDesk.tile("","片段校對","逐段試聽、辨識同修改；選「用於訓練」先會納入，剔除唔會刪原檔。",
     el("fieldset",{className:"training-fields",disabled},
-      box("row",field("專案名稱",name),field("匯入錄音",upload)),
+      box("ws-training-inputs",field("專案名稱",name),pageDesk.fileWell(upload,"匯入錄音","拖入或點擊，可匯入多個檔案。")),
       box("row",field("辨識模型",model),btn("辨識全部空白片段",()=>transcribeManual(project),{id:"training-transcribe"}),
         btn("重試辨識失敗片段",()=>transcribeManual(project,failedTrainingClips(project)),{id:"training-retry"}),
         btn("批量採用已核對的台詞",()=>{
@@ -409,7 +415,7 @@ function drawManualTraining() {
   editor.id = "training-editor";
   host.replaceChildren(list,editor);
   $("training-select") && ($("training-select").disabled = disabled);
-  syncTrainingControls();
+  pageDesk.enhance(host);syncTrainingControls();
 }
 
 function syncTrainingControls() {
@@ -512,7 +518,7 @@ function manualImportDialog(project, files) {
     trainingToggle("自動辨識台詞",recognize,v=>{recognize=v;picker.hidden=!v;},"training-import-asr"),
     trainingCleanPicker(cleanMode,v=>{cleanMode=v;},"manual-clean-mode"),
     picker, box("actions",confirm,btn("取消",()=>dialog.close())));
-  document.body.append(dialog);dialog.showModal();
+  document.body.append(dialog);dialog.showModal();pageDesk.enhance(dialog);
 }
 
 async function importManualAudio(project, files, opts) {
@@ -587,7 +593,7 @@ function trainingClipFields(project, clip, index) {
     if (rangeChanged) {
       clear();
       if (clip.transcript) clip.use="pending";
-      use.value=clip.use;
+      use.value=clip.use;studioControls.sync(use);
       clip.asrStatus="已改時間，請重新試聽並核對台詞。";
       clip.asrFailed=false;
       status.textContent=clip.asrStatus;

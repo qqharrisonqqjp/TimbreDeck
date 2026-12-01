@@ -10,7 +10,7 @@ Windows x64 聲台支援語音合成、即時轉換、角色管理、素材清�
 
 **[下載 Windows 預覽版 / Windows previews](https://github.com/qqharrisonqqjp/TimbreDeck/releases)** · [啟動與工作區 / Getting started](docs/WORKSTATION.zh-HK.md)
 
-The launcher and AI command share the same data directory and running Studio. Open the extracted package with `Open-TimbreDeck.cmd`; the exact version and build ID are shown in Settings and by `TimbreDeck-AI.exe status`. Engine runtimes, model weights, audio and project data are separate from the portable package.
+The launcher and AI command share the same data directory and running Studio. Open the extracted package with `TimbreDeck.exe`; the exact version and build ID are shown in Settings and by `TimbreDeck-AI.exe status`. Engine runtimes, model weights, audio and project data are separate from the portable package.
 
 | Engine | 預定工作流程 / Planned workflow |
 |---|---|
@@ -23,6 +23,8 @@ The launcher and AI command share the same data directory and running Studio. Op
 ## 介面與發佈 · Interface and distribution
 
 左邊工作區同合成引擎各自保留選擇。底部作業島可睇進度或試聽歷史輸出。首次啟動使用套件旁的 `StudioData`，既有本機部署沿用原資料路徑；可用絕對路徑環境變數 `TD_STUDIO_DATA` 指定其他工作區。
+
+免安裝版解壓即用。套件只附編譯好嘅執行檔、使用說明同可選示範音，冇獨立源碼或安裝精靈。介面會喺預設瀏覽器開啟。AI CLI／MCP 隨包提供，唔使另裝 Python；個別語音引擎、模型權重及 FFmpeg 仍按需要另備。
 
 The Windows builder creates a ZIP, a checksum file, and a manifest of the included files. The only bundled voice is the opt-in [2B reference](docs/examples/2B/reference.wav) with its [profile metadata](docs/examples/2B/profile.json); other recordings, histories, drafts, data and weights are excluded.
 

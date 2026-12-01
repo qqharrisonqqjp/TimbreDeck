@@ -20,18 +20,18 @@ from urllib.parse import urlsplit
 import zipfile
 
 
-INSTALL_ROOT = Path(__file__).resolve().parent.parent
+INSTALL_ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent.parent
 DEFAULT_DATA = INSTALL_ROOT / "StudioData"
 DEFAULT_OUTPUT = INSTALL_ROOT / "AI-Exports"
-START_COMMAND = str(INSTALL_ROOT / "Open-TimbreDeck.cmd")
+START_COMMAND = str(INSTALL_ROOT / ("TimbreDeck.exe" if getattr(sys, "frozen", False) else "Open-TimbreDeck.cmd"))
 AUTOSTART_EXE = INSTALL_ROOT / "TimbreDeck-AI.exe"
 API_VERSION = 1
 INSTANCE_HEADER = "X-TimbreDeck-Agent-Instance"
 ENGINE_IDS = ("gpt-sovits", "cosyvoice3", "voxcpm2", "indextts2", "qwen3-tts")
 STS_MODELS = ("cosyvoice3", "x-vc", "seed-vc-tiny", "meanvc2", "tvtsyn1")
 LEGACY_CLEAN = ("denoise", "uvr", "both")
-CLEAN_MODES = LEGACY_CLEAN + ("mossformer", "lavasr", "lavasr-denoise")
-DATASET_CLEAN_MODES = tuple(mode for mode in CLEAN_MODES if mode not in ("uvr", "both"))
+CLEAN_MODES = LEGACY_CLEAN + ("mossformer", "lavasr", "lavasr-denoise", "mossformer-sr", "mossformer-se-sr", "mossformer-ss", "uvr-stems", "uvr-vr-deecho", "uvr-vr-dereverb")
+DATASET_CLEAN_MODES = tuple(mode for mode in CLEAN_MODES if mode not in ("uvr", "both", "uvr-stems", "mossformer-ss", "uvr-vr-deecho", "uvr-vr-dereverb"))
 TRAINING_LANGUAGES = ("yue", "zh", "en", "ja", "ko")
 ASR_LANGUAGES = ("auto",) + TRAINING_LANGUAGES + (
     "fr", "de", "es", "it", "pt", "nl", "ru", "ar", "hi", "th", "vi", "id",
@@ -653,6 +653,8 @@ def synthesize(client, args):
 def batch(client, args):
     if args.action == "clean":
         ensure_clean_mode(client, args.mode)
+        if args.mode == "mossformer-ss" and len(args.reference) != 1:
+            raise AgentError("usage", "MossFormer SS requires one recording per job.")
     else:
         if (args.clean_mode or args.no_split or args.no_transcribe or args.skip_unrecognized) and not has_action(client, "dataset-options"):
             raise AgentError("unsupported", "The running Studio does not advertise configurable dataset preparation.")
@@ -680,8 +682,15 @@ def batch(client, args):
     if args.action == "clean":
         payload.update(mode=args.mode, gapMs=args.gap_ms)
         job = client.submit("/api/clean", payload)
-        artifact = export(client, job, "/api/clean/audio/" + job["id"], output_dir,
-                          f"clean-{args.mode}-{job['id']}.wav", "audio/wav", "clean")
+        route = "/api/clean/audio/" + job["id"]
+        track = {"uvr-stems": "background", "mossformer-ss": "speaker-2"}.get(args.mode)
+        main_label = {"uvr-stems": "vocals", "mossformer-ss": "speaker-1"}.get(args.mode, "clean")
+        artifact = export(client, job, route, output_dir,
+                          f"clean-{args.mode}-{main_label}-{job['id']}.wav", "audio/wav", main_label)
+        if track:
+            second = export(client, job, route + "?track=" + track, output_dir,
+                            f"clean-{args.mode}-{track}-{job['id']}.wav", "audio/wav", track)
+            return {"job": job, "artifacts": [artifact, second]}
     else:
         payload.update(language=args.language, speaker=args.speaker, denoise=args.denoise)
         if args.clean_mode:

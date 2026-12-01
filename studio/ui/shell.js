@@ -2,8 +2,9 @@
 const sections=[
   ["工作區",[["synth","語音合成","◉","選擇角色同引擎，將台詞變成聲音。"],
     ["sts","流式 STS","≋","保留原句內容，改用目標音色；支援錄音與即時收音。"],
+    ["cutter","Audio Cutter","✂","剪開、拖曳、安排留白，或者將對白同背景分成兩軌。"],
     ["voices","聲音庫","◯","集中管理角色、參考錄音同微調模型。"],
-    ["clean","去除雜聲","✦","批量清理音訊，依順序合併。"],
+    ["clean","去除雜聲","✦","清理底噪、修復高頻，或將人聲分軌。喺右上角揀模型。"],
     ["training","訓練素材","▤","選擇快速訓練，或逐段校對再訓練。"]]],
   ["比較",[["tts","TTS 擂臺","◫","同一句台詞，逐個比較聲線同引擎設定。"],
     ["asr","ASR 擂臺","≡","同一段錄音，並排比較辨識結果。"]]],
@@ -47,13 +48,15 @@ function drawSections() {
     if(item.dataset.workspace===workspace) item.setAttribute("aria-current","page");
     else item.removeAttribute("aria-current");
   }
-  $("engine-open").hidden=!["synth","models"].includes(workspace);
-  $("engine-open").textContent=(catalog[draft.engine]?.[0]||"合成引擎")+" ▾";
+  $("engine-open").hidden=!["synth","models","clean"].includes(workspace);
+  $("engine-open").textContent=(workspace==="clean"?cleanModels[cleanModel()]:(catalog[draft.engine]?.[0]||"合成引擎"))+" ▾";
 }
 function showWorkspaceHeadline() {
   const key=workspace, before=document.body.dataset.workspace;
   document.body.dataset.workspace=key;
   document.body.dataset.motion=draft.reduceMotion?"reduce":"system";
+  const group=sections.find(([,routes])=>routes.some(route=>route[0]===key))[0];
+  $("studio-kicker").textContent="聲台 ／ "+group;
   $("title").textContent=routesByKey[key][1];
   $("subtitle").textContent=routesByKey[key][3];
   const showEngine=key==="synth"||key==="models";
@@ -85,6 +88,7 @@ matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change",()=>{
   scheduleDepth();
 });
 function mountShell() {
+  mountStudioDesign();
   $("nav-toggle").onclick=()=>setDrawer(!document.body.classList.contains("drawer-open"));
   document.addEventListener("keydown",ev=>{
     if(ev.key==="Escape" && !document.querySelector("dialog[open]") && document.body.classList.contains("drawer-open")) setDrawer(false,true);
@@ -102,6 +106,7 @@ let studioExitPending=false, studioExited=false;
 async function exitStudio() {
   if (studioExitPending || studioExited) return;
   const feedback=$("exit-feedback"), yes=$("exit-confirm"), no=$("exit-cancel");
+  if(cutterWorking||cutterDirty){feedback.textContent="請先喺 Audio Cutter 完成作業並儲存專案。";return;}
   if (mic) { feedback.textContent="正在使用咪高峰。請先停止收音，再結束工作室。"; return; }
   if (arena.tts.busy || arena.asr.busy || datasetState.importing || datasetState.submitting || trainingState.importing || trainingState.queued) {
     feedback.textContent="有作業進行中。請等完成，再結束工作室。";
@@ -119,11 +124,12 @@ async function exitStudio() {
     $("studio-exit-dialog").close();
     document.querySelectorAll("audio").forEach(audio=>audio.pause());
     stopSTSPreview();
-    for(const key of ["sidebar","nav-toggle","engine-open","state","activity","saved"]) $(key).hidden=true;
+    for(const key of ["sidebar","nav-toggle","engine-open","state","activity","saved","synth-hero-controls","voice-hero-tools","page-hero-tools"]) $(key).hidden=true;
     $("notice").textContent="";
     $("title").textContent="工作室已結束";
-    $("subtitle").textContent="可以關閉此分頁。要再次使用，請雙擊 Open-TimbreDeck.cmd。";
+    $("subtitle").textContent="可以關閉此分頁。要再次使用，請開啟 TimbreDeck（免安裝版為 TimbreDeck.exe）。";
     $("work").replaceChildren();
+    $("cutter-pane").hidden=true;pushCutterDesign();
     $("title").focus();
   } catch(e) {
     feedback.textContent=e.message;

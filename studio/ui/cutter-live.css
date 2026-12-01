@@ -1,0 +1,9 @@
+.cutter-label{font-weight:730;letter-spacing:.04em}.cutter-label small{font-size:.72em;color:var(--muted,var(--dim))}
+.topbar-in{min-height:51px}.frame{width:min(1352px,calc(100% - 32px))}.hero{padding-block:18px 21px;min-height:134px}.hero h1{font-size:clamp(44px,6vw,76px)}
+.cutter-notice{padding:9px 9px 2px;color:var(--ink);font-size:11px;overflow-wrap:anywhere}
+.timeline-grid[data-empty=true] .lanes::after{content:"先匯入音訊或影片，或者拖到音軌上";position:absolute;inset:var(--ruler) 0 0;display:grid;place-content:center;pointer-events:none;color:var(--dim);font-size:12px}
+.cutter-import {display:grid;gap:10px;margin-top:8px}.cutter-import select,.cutter-form input{width:100%;border:1px solid var(--line-strong);border-radius:8px;padding:8px;background:var(--well);color:var(--ink)}
+.cutter-form {display:grid;gap:7px}.cutter-note {font-size:11px;color:var(--dim);line-height:1.5}
+.fx-apply{margin-top:6px;width:100%;min-height:29px}
+.selection-text small{max-width:11em}.clip-title strong{overflow:hidden;text-overflow:ellipsis}
+@media(max-width:520px){.frame{width:calc(100% - 16px)}.cutter-label small{display:none}.hero{min-height:0}.topbar-in{gap:5px}}

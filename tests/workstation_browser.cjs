@@ -26,6 +26,18 @@ const rate=16000,samples=rate*8,wav=Buffer.alloc(44+samples*2);
 wav.write("RIFF",0);wav.writeUInt32LE(wav.length-8,4);wav.write("WAVEfmt ",8);wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(rate,24);wav.writeUInt32LE(rate*2,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write("data",36);wav.writeUInt32LE(samples*2,40);
 for(let i=0;i<samples;i++)wav.writeInt16LE(Math.floor(Math.sin(i*Math.PI/20)*500),44+i*2);
 
+const pickOption=async(page,which,target)=>{
+  const native=page.locator(which), button=page.locator(which+"-trigger");
+  await native.waitFor({state:"attached"});
+  if(!await button.count())return native.selectOption(target);
+  if(await native.inputValue()===target)return;
+  const name=await native.locator("option").evaluateAll((rows,v)=>rows.find(x=>x.value===v)?.label,target);
+  if(!name)throw Error("Missing option for "+which+" "+target);
+  await button.click();
+  const id=await button.getAttribute("aria-controls");
+  await page.locator("#"+id).getByRole("option",{name,exact:true}).click();
+};
+
 (async()=>{
   const browser=await pw.chromium.launch({headless:true,chromiumSandbox:true});
   let server=null, origin="http://timbredeck.audit.test";
@@ -48,6 +60,8 @@ for(let i=0;i<samples;i++)wav.writeInt16LE(Math.floor(Math.sin(i*Math.PI/20)*500
       if(key==="/api/profiles")return r.fulfill({json:voices});
       if(key==="/api/trained-models")return r.fulfill({json:tuned});
       if(key==="/api/history")return r.fulfill({json:records});
+      if(key==="/api/clean/history")return r.fulfill({json:[{id:id("e"),mode:"mossformer-ss",count:1,seconds:8,sampleRate:16000,secondary:"speaker-2"}]});
+      if(key.startsWith("/api/clean/audio/"))return r.fulfill({contentType:"audio/wav",body:wav});
       if(key.startsWith("/api/history/"))return r.fulfill({json:records.find(row=>row.id===key.split("/").pop())});
       if(key==="/api/job")return r.fulfill({json:job});
       if(key.startsWith("/api/audio/"))return r.fulfill({contentType:"audio/wav",body:wav});
@@ -73,6 +87,32 @@ for(let i=0;i<samples;i++)wav.writeInt16LE(Math.floor(Math.sin(i*Math.PI/20)*500
     const engine=page.locator("#engine-open");
     await side("語音合成").waitFor();
     assert.match(await engine.innerText(),/CosyVoice/);
+    if(!baseline) {
+      await side("去除雜聲").click();
+      await engine.click();
+      await page.locator("#switcher").getByRole("button",{name:/ClearerVoice/}).click();
+      const clean=page.locator("#clean-mode");
+      assert.deepEqual(await clean.locator("option").evaluateAll(xs=>xs.map(x=>x.value)),["mossformer","mossformer-sr","mossformer-se-sr","mossformer-ss"]);
+      await pickOption(page,"#clean-mode","mossformer-ss");
+      assert.equal(await page.locator("#clean-gap").count(),0);
+      await page.getByLabel("試聽說話人 1").waitFor({state:"attached"});
+      await page.getByLabel("試聽說話人 2").waitFor({state:"attached"});
+      await engine.click();
+      await page.locator("#switcher").getByRole("button",{name:/UVR 5.6.*MDX-Net/}).click();
+      assert.deepEqual(await clean.locator("option").evaluateAll(xs=>xs.map(x=>x.value)),["uvr","uvr-stems","both"]);
+      assert.equal(await page.locator("#clean-gap").isVisible(),true);
+      await engine.click();
+      await page.locator("#switcher").getByRole("button",{name:/VR Architecture/}).click();
+      const echo=page.getByRole("checkbox",{name:"去回聲",exact:true});
+      const reverb=page.getByRole("checkbox",{name:/去混響/});
+      assert.equal(await echo.isChecked(),true);
+      assert.equal(await reverb.isChecked(),false);
+      await echo.uncheck();
+      await page.getByText("至少剔選一項。",{exact:true}).waitFor();
+      await reverb.check();
+      await page.getByText(/所用官方模型亦抑制回聲/).waitFor();
+
+    }
     await side("訓練素材").click();
     if(!baseline) {
       assert.equal(await engine.isVisible(),false);
@@ -80,7 +120,7 @@ for(let i=0;i<samples;i++)wav.writeInt16LE(Math.floor(Math.sin(i*Math.PI/20)*500
       assert.equal(await page.getByRole("button",{name:"一鍵生成及訓練"}).isVisible(),true);
       const versions=page.locator("#training-variant");
       assert.deepEqual(await versions.locator("option").evaluateAll(xs=>xs.map(x=>x.value)),["v2Pro","v5dev","v5turbo"]);
-      await versions.selectOption("v5dev");
+      await pickOption(page,"#training-variant","v5dev");
     }
     await side("語音合成").click();
     assert.match(await engine.innerText(),baseline?/GPT-SoVITS/:/CosyVoice/);
@@ -113,12 +153,12 @@ for(let i=0;i<samples;i++)wav.writeInt16LE(Math.floor(Math.sin(i*Math.PI/20)*500
 
     await side("訓練素材").click();
     if(!baseline)await page.getByRole("button",{name:"手動校對",exact:true}).click();
-    await page.locator("#training-select").selectOption(project.id);
+    await pickOption(page,"#training-select",project.id);
     const transcript=page.locator(".training-clip textarea").first();
     await transcript.fill("Unsaved review");
     if(!baseline)await page.waitForFunction(()=>document.querySelector("#training-summary")?.textContent.includes("已儲存")&&!document.querySelector("#training-summary")?.textContent.includes("未儲存"));
     await page.reload();
-    await page.locator("#training-select").selectOption(project.id);
+    await pickOption(page,"#training-select",project.id);
     assert.equal(await transcript.inputValue(),baseline?"Saved transcript":"Unsaved review");
     if(!baseline){
       await transcript.fill("Immediately refreshed");
@@ -147,23 +187,21 @@ for(let i=0;i<samples;i++)wav.writeInt16LE(Math.floor(Math.sin(i*Math.PI/20)*500
       await side("語音合成").click();
       await engine.click();
       await page.locator("#engine-dialog").getByRole("button",{name:"GPT-SoVITS",exact:true}).click();
-      const selector=page.getByLabel("GPT-SoVITS 基礎版本");
       await page.getByRole("button",{name:"匯入微調模型 ZIP"}).waitFor();
       for(const model of ["v5turbo","v5dev"]){
-        await selector.selectOption(model);
+        await pickOption(page,"#gpt-variant",model);
         assert.equal(await page.getByRole("button",{name:"匯入微調模型 ZIP"}).count(),1);
         assert.deepEqual(await page.locator("#trained-model option").evaluateAll(xs=>xs.map(x=>x.value)),["",model==="v5dev"?id("6"):id("7")]);
         const target=await page.evaluate(()=>selectedTTS("gpt-sovits",d(),engines[draft.engine],selectedMode(engines[draft.engine],d().mode)));
         assert.deepEqual([target.variant,target.modelProject],[model,""]);
       }
-      await selector.selectOption("v2Pro");
+      await pickOption(page,"#gpt-variant","v2Pro");
       await page.getByRole("button",{name:"匯入微調模型 ZIP"}).waitFor();
       console.log("PASS: both V5 variants expose only matching tuned weights");
     }
     if(!baseline){
       await side("流式 STS").click();
-      const role=page.locator("#sts-role");
-      await role.selectOption(voices[0].id);
+      await pickOption(page,"#sts-role",voices[0].id);
       assert.equal(await page.locator('#work audio').first().getAttribute("src"),"/api/reference/"+voices[0].reference);
       await side("設定").click();
       await page.getByRole("button",{name:"打包輸出並清理"}).waitFor();

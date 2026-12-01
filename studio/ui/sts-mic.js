@@ -28,12 +28,13 @@ async function unloadSTSMic(){
 }
 function stsDevices(){
   const names=(kind,label)=>({"":label,...Object.fromEntries(devices.filter(x=>x.kind===kind&&x.deviceId&&x.deviceId!=="default"&&x.deviceId!=="communications").map(x=>[x.deviceId,x.label||kind]))});
-  const input=select(names("audioinput","系統預設咪高峰"),micDevice,x=>{micDevice=x});
+  const micOptions=names("audioinput","系統預設咪高峰"), outOptions=names("audiooutput","系統預設播放裝置");
+  const input=select(micOptions,Object.hasOwn(micOptions,micDevice)?micDevice:"",x=>{micDevice=x},"sts-mic-device");
   input.disabled=!!mic;
-  const output=select(names("audiooutput","系統預設播放裝置"),outDevice,async x=>{
+  const output=select(outOptions,Object.hasOwn(outOptions,outDevice)?outDevice:"",async x=>{
     if(mic)try{await mic.ctx.setSinkId(x)}catch(e){micText("切換播放裝置失敗："+e.message);drawSTS();return}
     outDevice=x;
-  });
+  },"sts-output-device");
   output.disabled=!!mic&&typeof mic.ctx?.setSinkId!=="function";
   return box("row",field("咪高峰（停止後切換）",input),field("變聲輸出裝置",output),
     btn("重新偵測裝置",async()=>{devices=await navigator.mediaDevices.enumerateDevices();if(arenaOpen==="sts")drawSTS()}));

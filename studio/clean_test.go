@@ -51,7 +51,11 @@ func setupClean(t *testing.T) (*studio, http.Handler, []string, [][]byte, string
 	models := s.path("noise models")
 	for _, file := range []string{
 		filepath.Join(engine, "runtime", "python.exe"),
-		filepath.Join(models, "HP2_all_vocals.pth"),
+		filepath.Join(models, "enhance", "runtime", "python.exe"),
+		filepath.Join(models, "enhance", "UVR-MDX-NET-Voc_FT.onnx"),
+		filepath.Join(models, "enhance", "clearvoice.ready"),
+		filepath.Join(models, "enhance", "checkpoints", "MossFormer2_SE_48K", "last_best_checkpoint"),
+		filepath.Join(models, "enhance", "checkpoints", "MossFormer2_SE_48K", "last_best_checkpoint.pt"),
 		filepath.Join(models, "speech_frcrn_ans_cirm_16k", "configuration.json"),
 		filepath.Join(models, "speech_frcrn_ans_cirm_16k", "pytorch_model.bin"),
 	} {
@@ -116,7 +120,7 @@ func cleanFixtureWAV(frames int) []byte {
 }
 
 func TestCleanReferencesAndHistory(t *testing.T) {
-	s, h, refs, originals, engine := setupClean(t)
+	s, h, refs, originals, _ := setupClean(t)
 	if got := cleanCall(t, h, "GET", "/api/clean/history", nil, 200).Body.String(); got != "[]\n" {
 		t.Fatal(got)
 	}
@@ -137,7 +141,7 @@ func TestCleanReferencesAndHistory(t *testing.T) {
 	for _, key := range requested {
 		order = append(order, s.path("voices", key+".wav"))
 	}
-	if task.Mode != "both" || task.GapMS != 125 || task.EngineRoot != engine ||
+	if task.Mode != "both" || task.GapMS != 125 || task.EngineRoot != filepath.Join(task.Assets, "enhance") ||
 		task.Assets != os.Getenv("TIMBREDECK_CLEAN_ASSETS") || !slices.Equal(task.Inputs, order) ||
 		!filepath.IsAbs(task.Output) || slices.Contains(order, task.Output) {
 		t.Fatalf("unexpected worker contract: %+v", task)
@@ -235,9 +239,89 @@ func TestCleanRequestLimits(t *testing.T) {
 	}
 	b, _ := json.Marshal(cleanRequest{References: []string{longKey, longKey}, Mode: "denoise", GapMS: 0})
 	cleanCall(t, h, "POST", "/api/clean", b, 422)
-	if err := os.Remove(filepath.Join(os.Getenv("TIMBREDECK_CLEAN_ASSETS"), "HP2_all_vocals.pth")); err != nil {
+	if err := os.Remove(filepath.Join(os.Getenv("TIMBREDECK_CLEAN_ASSETS"), "enhance", "UVR-MDX-NET-Voc_FT.onnx")); err != nil {
 		t.Fatal(err)
 	}
 	b, _ = json.Marshal(cleanRequest{References: refs, Mode: "uvr", GapMS: 0})
 	cleanCall(t, h, "POST", "/api/clean", b, 409)
+}
+
+func TestCleanSpeakerTracksAndArchive(t *testing.T) {
+	s, h, refs, _, _ := setupClean(t)
+	assets, err := cleanAssetsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"clearvoice.ready", "checkpoints/MossFormer2_SS_16K/last_best_checkpoint", "checkpoints/MossFormer2_SS_16K/last_best_checkpoint.pt"} {
+		path := filepath.Join(assets, "enhance", file)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := s.cleanInputs(cleanRequest{Mode: "mossformer-ss", References: refs}); err == nil {
+		t.Fatal("multiple unrelated recordings must not be joined as if speaker identities matched")
+	}
+	req := cleanRequest{Mode: "mossformer-ss", References: refs[:1]}
+	_, frames, err := s.cleanInputs(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mainTrack := cleanFixtureWAV(int(frames))
+	binary.LittleEndian.PutUint32(mainTrack[24:], 16000)
+	binary.LittleEndian.PutUint32(mainTrack[28:], 32000)
+	otherTrack := bytes.Clone(mainTrack)
+	otherTrack[len(otherTrack)-2] = 13
+	job := postCleanFixture(t, s, req, func(_ context.Context, task cleanTask, _, _ string) error {
+		if err := os.WriteFile(task.Output, mainTrack, 0600); err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(filepath.Dir(task.Output), "speaker-2.wav"), otherTrack, 0600)
+	})
+	awaitClean(t, h, job.ID, "done")
+	got := cleanCall(t, h, "GET", "/api/clean/history", nil, 200)
+	var history []cleanRecording
+	if err := json.Unmarshal(got.Body.Bytes(), &history); err != nil || len(history) != 1 || history[0].Secondary != "speaker-2" || history[0].SampleRate != 16000 {
+		t.Fatalf("invalid track metadata: %s (%v)", got.Body.String(), err)
+	}
+	url := "/api/clean/audio/" + job.ID
+	if b := cleanCall(t, h, "GET", url+"?track=speaker-2", nil, 200).Body.Bytes(); !bytes.Equal(b, otherTrack) {
+		t.Fatal("download did not return the requested track")
+	}
+	cleanCall(t, h, "GET", url+"?track=background", nil, 404)
+	plan, items, err := s.archiveCandidates()
+	if err != nil || plan.Count != 2 || items[0].entry == items[1].entry {
+		t.Fatalf("cannot archive both speaker tracks separately: %v, %+v", err, plan)
+	}
+}
+
+func TestVRCleanModesRequireOnlyTheirOwnAssets(t *testing.T) {
+	_, _, _, _, _ = setupClean(t)
+	dir, err := cleanAssetsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(dir, "enhance", "vr")
+	for _, rel := range []string{"UVR-De-Echo-Normal.pth", "lib_v5/spec_utils.py", "lib_v5/vr_network/layers_new.py", "lib_v5/vr_network/nets_new.py", "lib_v5/vr_network/modelparams/4band_v3.json"} {
+		path := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := prepareCleanRuntime("uvr-vr-deecho", "unused", dir); err != nil {
+		t.Fatal(err)
+	}
+	if checkCleanAssets("uvr-vr-dereverb", dir) == nil {
+		t.Fatal("selecting room echo removal must not quietly load the echo-only model")
+	}
+	for _, mode := range []string{"uvr-vr-deecho", "uvr-vr-dereverb"} {
+		if !supportedCleanMode(mode) || enhancedClean(mode) || cleanRate(mode) != 44100 || cleanChannels(mode) != 2 || cleanSecondary(mode) != "" {
+			t.Fatalf("unexpected VR export contract for %s", mode)
+		}
+	}
 }

@@ -137,7 +137,13 @@ async function main() {
 
     await page.setViewportSize({width:1280,height:670});
     await page.getByRole("button",{name:"手動校對",exact:true}).click();
-    await page.locator("#training-select").selectOption(projectId);
+    const native=page.locator("#training-select"), chooser=page.locator("#training-select-trigger");
+    await native.waitFor({state:"attached"});
+    if(await chooser.count()){
+      const name=await native.locator("option").evaluateAll((opts,id)=>opts.find(e=>e.value===id).textContent,projectId);
+      await chooser.click();const popup=page.locator("#"+await chooser.getAttribute("aria-controls"));
+      await popup.getByRole("option",{name,exact:true}).click();
+    }else await native.selectOption(projectId);
     const bar = page.locator(".training-actionbar"), manualToggle = bar.getByRole("button",{name:label,exact:true});
     assert.equal(await bar.evaluate(node=>getComputedStyle(node).position),"sticky");
     await page.locator(".training-clip").last().scrollIntoViewIfNeeded();

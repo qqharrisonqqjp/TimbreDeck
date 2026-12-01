@@ -4,7 +4,7 @@ let arenaSequence = 0;
 
 function arenaRefresh(kind) { if (arenaOpen===kind) drawArena(); }
 function arenaMedia(state, key, kind, label, optional=false) {
-  return box("stack",field(label,el("input",{type:"file",accept:mediaAccept,
+  return box("stack",pageDesk.fileWell(el("input",{type:"file",accept:mediaAccept,
     disabled:!!state.busy||!!state.loading,onchange:async e=>{
       const f=e.target.files[0];
       if(!f)return;
@@ -12,7 +12,7 @@ function arenaMedia(state, key, kind, label, optional=false) {
       try{const r=await api("reference","POST",f); state[key]=r.id;state[key+"Name"]=f.name;}
       catch(err){state.error=err.message;}
       finally{state.loading=false;arenaRefresh(kind);}
-    }})),state[key] ? box("actions",hint(state[key+"Name"] || "已選錄音"),
+    }}),label,"可拖入音訊或影片，影片只讀聲音。"),state[key] ? box("actions",hint(state[key+"Name"] || "已選錄音"),
     ...(optional ? [btn("移除檔案",()=>{state[key]="";state[key+"Name"]="";arenaRefresh(kind);},{disabled:!!state.busy})]:[])) :
     hint(optional ? "尚未選擇（部分模式不用）" : "選擇要比較的錄音。"));
 }
@@ -29,7 +29,8 @@ function drawASRArena() {
     r.error ? hint(r.error) : el("p",{},r.text||"沒有辨識到對白"),
     ...(!r.error?[hint(displaySeconds(r.elapsed,1)+(r.model?" · "+r.model:""))]:[]),
     ...(r.warning?[hint(r.warning)]:[])));
-  $("work").replaceChildren(box("grid",card("ASR 比較設定",
+  const page=pageDesk.layout("arena",box("arena-grid",pageDesk.tile("01","ASR 比較設定",
+    "所有模型使用同一段錄音，結果按完成順序列出。",
     arenaMedia(s,"ref","asr","共同錄音"),
     el("fieldset",{className:"training-fields",disabled:!!s.busy},
       field("錄音語言",select(referenceLanguages,s.lang,v=>{s.lang=v;},"arena-language")),
@@ -39,7 +40,9 @@ function drawASRArena() {
         }}),name))),
       btn("開始比較",()=>runASRArena(flags),{className:"primary",disabled:!!(s.busy||s.loading||!s.ref||s.choose.size<2)})),
     hint(s.error || (s.busy?"按次序辨識。":"請選至少兩款已安裝的 ASR 模型。"))),
-    card("比較結果",...rows)));
+    pageDesk.tile("02","比較結果","對照逐字稿、耗時同模型提示。",
+      ...(rows.length?rows:[hint("開始比較後，每款模型嘅結果會逐個顯示。")]))));
+  $("work").replaceChildren(page);pageDesk.enhance(page);
 }
 
 async function runASRArena(flags) {
@@ -82,8 +85,8 @@ function arenaConfig(s,c,index,engineList) {
   const selectEngine = select(Object.fromEntries([...new Set([...engineList,c.engine])].map(k=>[k,engineName(k)])),
     c.engine,k=>{
       Object.assign(c,{engine:k,mode:"",variant:"",language:"",speaker:"",speed:1,
-        instruction:"",modelProject:"",emotionReference:"",emotionWeights:undefined,emotionStrength:undefined});
-      drawTTSArena();
+        instruction:"",modelProjects:{},emotionReference:"",emotionWeights:undefined,emotionStrength:undefined});
+      drawTTSArena();studioControls.focus("arena-engine-"+c.id);
     },"arena-engine-"+c.id);
   const title = el("h3",{},"組合 "+(index+1));
   const actions = box("actions",
@@ -100,11 +103,17 @@ function arenaConfig(s,c,index,engineList) {
     data.languageOptions?.includes("en")?"en":data.languageOptions?.[0];
   const controls=[
     box("row",field("引擎",selectEngine),field("模式",select(Object.fromEntries(data.modes.filter(m=>canRun(data,m)).map(m=>[m.id,m.label])),
-      mode.id,v=>{c.mode=v;c.variant="";drawTTSArena();},"arena-mode-"+c.id)),
-      field("基礎模型",select(Object.fromEntries(variants.map(v=>[v,variantName(v)])),variant,v=>{c.variant=v;drawTTSArena();}))),
+      mode.id,v=>{c.mode=v;c.variant="";drawTTSArena();studioControls.focus("arena-mode-"+c.id);},"arena-mode-"+c.id)),
+      field("基礎模型",select(Object.fromEntries(variants.map(v=>[v,variantName(v)])),variant,v=>{
+        c.variant=v;drawTTSArena();studioControls.focus("arena-variant-"+c.id);
+      },"arena-variant-"+c.id))),
   ];
-  if (c.engine==="gpt-sovits" && variant==="v2Pro") controls.push(field("微調模型",select(
-    modelOptions("只用 v2Pro 基礎模型",c.modelProject),c.modelProject||"",v=>{c.modelProject=v;})));
+  if(c.engine==="gpt-sovits"){
+    const picked=trainedFor(c.modelProjects?.[variant],variant)?.id||"";
+    controls.push(field("微調模型",select(modelOptions(variantName(variant)+" 基礎模型",picked,variant),picked,v=>{
+      (c.modelProjects||={})[variant]=v;
+    },"arena-tuned-"+c.id)));
+  }
   if (mode.languages) controls.push(field("輸出台詞語言",select(
     Object.fromEntries(data.languageOptions.map(v=>[v,lang[v]||v])),out,v=>{c.language=v;})));
   if (data.speed) controls.push(field("語速",el("input",{type:"number",min:0.5,max:2,step:0.05,value:c.speed??1,
@@ -134,21 +143,23 @@ function drawTTSArena() {
       exportFile("下載 WAV","/api/audio/"+r.job+"?download=1",outputExportName(r.record || {model:r.name,input:r.input}),".wav"),
       outputDetails(r.record || {input:r.input}),
     ])));
-  $("work").replaceChildren(box("arena-grid",
-    box("stack",card("共同條件",el("fieldset",{disabled,className:"training-fields"},
+  const page=pageDesk.layout("arena",box("arena-grid",
+    box("ws-stack",pageDesk.tile("01","共同條件","用同一段台詞同比較條件先容易聽出差別。",el("fieldset",{disabled,className:"training-fields"},
       field("共同台詞",area("arena-text",s.text||"","所有組合會朗讀同一句",v=>{s.text=v;})),
       arenaMedia(s,"ref","tts","共同參考錄音",true),
       field("錄音語言",select(referenceLanguages,s.lang,v=>{s.lang=v;},"arena-language")),
       field("參考逐字稿（留空可自動辨識）",area("arena-transcript",s.transcript||"","參考錄音中的實際台詞",v=>{s.transcript=v;})),
       asrModelPicker(v=>{s.asrModel=v;},s.asrModel??asrChoice,"擂臺辨識模型"))),
-      card("模型組合",
+      pageDesk.tile("02","模型組合","可重複添加同一款模型；每組設定各自保存。",
         el("fieldset",{disabled,className:"training-fields"},
           ...(s.configs.length?s.configs.map((c,i)=>arenaConfig(s,c,i,available)):[hint("按「添加模型」建立第一個組合。可以重複添加同一個模型，再調不同設定。")]),
           btn("添加模型",()=>addTTSConfig(s),{disabled:!available.length||s.configs.length>=12})),
         box("actions",btn("開始比較",runTTSArena,{className:"primary",disabled:disabled||s.configs.length<2}),
           hint(s.error || (s.busy?"順序生成 · "+s.rows.length+" / "+s.configs.length:"最少兩個組合；每次只執行一個。"))),
         ...(s.busy?[el("progress",{max:s.configs.length,value:s.rows.length,"aria-label":"TTS 擂臺進度"})]:[]))),
-    card("比較結果",...(rows.length?rows:[hint("完成後會在此列出各組合的音檔、實測耗時同設定。")]))));
+    pageDesk.tile("03","比較結果","逐組試聽、匯出 WAV 同展開耗時資料。",
+      ...(rows.length?rows:[hint("完成後會在此列出各組合的音檔、實測耗時同設定。")]))));
+  $("work").replaceChildren(page);pageDesk.enhance(page);
 }
 
 function ttsArenaPayload(s,c,index) {
@@ -168,7 +179,7 @@ function ttsArenaPayload(s,c,index) {
     data.languageOptions.includes("en")?"en":data.languageOptions[0];
   if (c.engine==="gpt-sovits") {
     input.refLang=s.lang;
-    if (variant==="v2Pro") input.modelProject=c.modelProject||"";
+    input.modelProject=trainedFor(c.modelProjects?.[variant],variant)?.id||"";
     input.useBaseModel=!input.modelProject;
   }
   if (mode.instruction || mode.style) {

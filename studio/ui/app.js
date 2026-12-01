@@ -164,8 +164,10 @@ function setEngine(k) {
 function setTab(key,focus=false) {
   if(!Object.hasOwn(routesByKey,key))return;
   if(workspace==="sts" && key!=="sts" && mic) {
-    if(!window.confirm("離開流式 STS 會停止收音。要離開嗎？"))return;
-    stopMic();
+    studioControls.confirm("離開流式 STS？","離開呢頁會停止咪高峰收音。","停止收音並離開").then(confirmed=>{
+      if(confirmed&&workspace==="sts"){if(mic)stopMic();setTab(key,focus)}
+    });
+    return;
   }
   if(workspace==="training" && key!=="training")rememberReview();
   workspace=key;
@@ -174,7 +176,7 @@ function setTab(key,focus=false) {
   persist();
   setDrawer(false);
   render();
-  if(focus)$("title").focus({preventScroll:true});
+  if(focus)(key==="cutter"?cutterFrame:$("title"))?.focus({preventScroll:true});
 }
 function setWorkspaceFlags() {
   cleanOpen=workspace==="clean";
@@ -190,9 +192,26 @@ function useVoice(voice) {
   draft.reference = voice.reference;
   draft.referenceName = voice.name;
 }
-function selectedTrainedModel(settings, variant = "v2Pro") {
-  const key = settings.modelVoice === (draft.voiceId || "") ? settings.modelProject : selectedVoice()?.modelProject;
-  return trainedModels.some(m => m.id === key && (m.variant || "v2Pro") === variant) ? key : "";
+const gptVariants=["v2Pro","v5dev","v5turbo"];
+const roleModelChoice="@role-default";
+function trainedFor(key,variant){return trainedModels.find(m=>m.id===key&&(m.variant||"v2Pro")===variant)}
+function profileTrainedDefault(voice,variant){
+  const key=Object.hasOwn(voice?.modelDefaults||{},variant)?voice.modelDefaults[variant]:voice?.modelProject;
+  return trainedFor(key,variant)?.id||"";
+}
+function modelChoice(settings,variant){
+  const voice=draft.voiceId||"", rule=settings.modelOverrides?.[variant];
+  if(rule?.voice===voice && (rule.project===""||trainedFor(rule.project,variant)))return rule.project;
+  if(!rule && settings.modelVoice===voice && trainedFor(settings.modelProject,variant))return settings.modelProject;
+  return voice?roleModelChoice:"";
+}
+function saveModelChoice(settings,variant,key){
+  settings.modelOverrides||={};
+  settings.modelOverrides[variant]={voice:draft.voiceId||"",project:key};
+}
+function selectedTrainedModel(settings,variant="v2Pro"){
+  const choice=modelChoice(settings,variant);
+  return choice===roleModelChoice?profileTrainedDefault(selectedVoice(),variant):choice;
 }
 function modelOptions(base, selected, variant = "v2Pro") {
   const models = { "": base, ...Object.fromEntries(trainedModels.filter(m=>(m.variant||"v2Pro")===variant).map((model) => [model.id, model.name])) };
@@ -225,16 +244,25 @@ function replaceReference(reference, name) {
   delete draft.voiceId;
 }
 function render() {
+  synthDesk.beforeRender();
+  studioControls.dismiss(true);
   clearTrainingPreviews();
   renderID++;
   const k=draft.engine;
   document.body.dataset.engine=cleanOpen?"clean":k;
   showWorkspaceHeadline();
   $("notice").textContent="";
-  $("switcher").replaceChildren(...Object.keys(engines).map(key=>
-    btn(catalog[key]?.[0]||key,()=>setEngine(key),{"aria-pressed":String(key===k)})));
+  $("engine-dialog-name").textContent = cleanOpen ? "選擇清理模型" : "選擇合成引擎";
+  const options = cleanOpen ? cleanModels : Object.fromEntries(Object.keys(engines).map(key=>[key,catalog[key]?.[0]||key]));
+  $("switcher").replaceChildren(...Object.entries(options).map(([key,label])=>
+    btn(label,()=>cleanOpen?setCleanModel(key):setEngine(key),{"aria-pressed":String(key===(cleanOpen?cleanModel():k))})));
   drawSections();
+  synthDesk.hero(workspace==="synth",engines[k]);
+  voiceWorkspaces.hero(workspace);
+  pageDesk.hero(workspace);
+  cutterWorkspace();
   switch(workspace) {
+    case "cutter": $("work").replaceChildren();break;
     case "sts": drawSTS();break;
     case "asr": case "tts": drawArena();break;
     case "clean": cleaning();break;
@@ -252,16 +280,46 @@ function render() {
 }
 const cleanModes = {
   denoise: "基礎去噪",
-  mossformer: "ClearerVoice · MossFormer2",
+  mossformer: "MossFormer2 SE · 48 kHz 降噪",
+  "mossformer-sr": "MossFormer2 SR · 48 kHz 超解析",
+  "mossformer-se-sr": "MossFormer2 SE → SR · 先降噪，再超解析",
+  "mossformer-ss": "MossFormer2 SS · 16 kHz 雙人分軌",
   lavasr: "LavaSR v2 · 頻寬修復",
   "lavasr-denoise": "LavaSR v2 · 頻寬修復＋去噪",
-  uvr: "UVR 人聲分離",
-  both: "先用 UVR5 分離人聲，再做語音降噪",
+  uvr: "UVR 5.6 MDX-Net · 只保留人聲",
+  "uvr-stems": "UVR 5.6 MDX-Net · 人聲與背景各一軌",
+  "uvr-vr-deecho":"UVR VR · 去回聲",
+  "uvr-vr-dereverb":"UVR VR · 去混響＋抑制回聲",
+  both: "UVR 5.6 → MossFormer2 SE · 先分離人聲，再去底噪",
 };
+const cleanModels = {denoise:"基礎去噪", mossformer:"ClearerVoice · MossFormer2", uvr:"UVR 5.6 · MDX-Net", vr:"UVR 5.6 · VR Architecture", lavasr:"LavaSR v2"};
+const cleanModelTasks = {
+  denoise:["denoise"],
+  mossformer:["mossformer","mossformer-sr","mossformer-se-sr","mossformer-ss"],
+  uvr:["uvr","uvr-stems","both"],
+  vr:["uvr-vr-deecho","uvr-vr-dereverb"],
+  lavasr:["lavasr","lavasr-denoise"],
+};
+function cleanModel() {
+  return Object.keys(cleanModels).find(k=>cleanModelTasks[k].includes(cleanMode)) || "denoise";
+}
+function setCleanModel(model) {
+  if ($("engine-dialog").open) $("engine-dialog").close();
+  if (cleanModel() !== model && !cleanEditLocked()) { cleanMode=cleanModelTasks[model][0]; if(model==="vr"){vrEcho=true;vrReverb=false;} render(); $("engine-open").focus(); }
+}
+let vrEcho=true, vrReverb=false;
 const cleanHelp = {
   "":"已清理或原聲乾淨嘅素材可跳過。",
   denoise:"一般背景底噪，可先試基礎去噪。",
   mossformer:"適合有底噪、但聲線清楚嘅訓練素材。48 kHz 遮罩式去噪；不等於超解析。先試聽齒音同尾音。",
+  "mossformer-sr":"低採樣率或聲音發悶嘅錄音：修復部分高頻至 48 kHz。可能改變音色，乾淨素材毋須開。",
+  "mossformer-se-sr":"先去底噪，再用另一個模型修復高頻；同時存在底噪同高頻缺失時才需要。",
+  "mossformer-ss":"將一段重疊嘅雙人對話拆成兩個 16 kHz WAV。唔係音樂分離，亦唔會認出邊個係指定角色。請分別試聽兩軌。",
+  uvr:"用 NVIDIA CUDA 提取人聲；適合有人聲同音樂嘅混音。44.1 kHz 雙聲道。不會指定保留某位講者。",
+  "uvr-vr-deecho":"抑制重複回聲，唔係用嚟拆伴奏。先試聽短句同尾音。",
+  "uvr-vr-dereverb":"減淡房間嘅拖尾，所用官方模型亦抑制回聲。先同原音比較，唔好預設用喺乾淨素材。",
+  "uvr-stems":"輸出兩個 44.1 kHz 雙聲道 WAV：人聲，以及原混音扣除人聲後嘅背景。",
+  both:"音樂分離後再去除環境底噪；只匯出 32 kHz 單聲道人聲。",
   lavasr:"適合低採樣率、電話或舊影片嘅悶聲；會重建部分高頻，可能改變音色。乾淨素材毋須用。",
   "lavasr-denoise":"適合又悶又嘈嘅素材。比單純頻寬修復多做去噪；建議先試聽。",
 };
@@ -274,7 +332,7 @@ function cleanPicker(options, value, change, id) {
 }
 function trainingCleanPicker(value, change, id) {
   const options = {"":"不處理"};
-  for (const k of ["denoise","mossformer","lavasr","lavasr-denoise"]) options[k]=cleanModes[k];
+  for (const k of ["denoise","mossformer","mossformer-sr","mossformer-se-sr","lavasr","lavasr-denoise"]) options[k]=cleanModes[k];
   return cleanPicker(options,value,change,id);
 }
 const cleanMaxClips = 24;
@@ -294,6 +352,7 @@ const cleanAudioURL = (id) => "/api/clean/audio/" + id;
 const validRef = (id) => typeof id === "string" && /^[a-f0-9]{64}$/.test(id);
 const clipName = (id) => "參考錄音 " + id.slice(0, 8);
 function cleanGapValue() {
+  if (cleanMode === "mossformer-ss") return 0;
   const n = Number(cleanGap);
   return cleanGap.trim() && Number.isInteger(n) && n >= 0 && n <= cleanMaxGap ? n : null;
 }
@@ -311,6 +370,8 @@ function cleanStatus() {
   const busy = ["running", "cancelling"].includes(currentJob?.status);
   const gap = cleanGapValue(), duration = cleanDuration();
   run.disabled = busy || cleanEditLocked() || !cleanQueue.length || gap === null ||
+    (cleanMode === "mossformer-ss" && cleanQueue.length !== 1) ||
+    (cleanModel() === "vr" && !vrEcho && !vrReverb) ||
     (duration !== null && duration > cleanMaxSeconds);
   const capacity = cleanQueue.length >= cleanMaxClips;
   $("clean-add").disabled = cleanEditLocked() || capacity || !cleanChoices.has(cleanChoice);
@@ -319,9 +380,9 @@ function cleanStatus() {
     gap === null && "間隔必須是 0 至 3,000 毫秒的整數。",
     duration !== null && duration > cleanMaxSeconds && "合併後超過 180 秒，請減少音檔或縮短間隔。",
   ].filter(Boolean);
-  $("clean-gap").setAttribute("aria-invalid", String(gap === null));
+  $("clean-gap")?.setAttribute("aria-invalid", String(gap === null));
   $("clean-length").textContent = [
-    cleanQueue.length + " / " + cleanMaxClips + " 段",
+    cleanMode === "mossformer-ss" ? "雙人分軌限一段錄音" : cleanQueue.length + " / " + cleanMaxClips + " 段",
     duration !== null && "預計 " + duration.toFixed(1) + " 秒",
     cleanImporting && "正在匯入…",
     cleanSubmitting && "正在提交…",
@@ -345,6 +406,7 @@ function fillCleanPicker() {
     cleanChoices.values(), ({ id, name }) => new Option(name, id),
   ));
   picker.value = cleanChoice;
+  studioControls.sync(picker);
   const shown = $("clean-reference-preview")?.querySelector("audio")?.getAttribute("src");
   if (shown !== (cleanChoice ? cleanRefURL(cleanChoice) : undefined)) cleanPreview();
   cleanStatus();
@@ -493,14 +555,18 @@ async function loadCleanHistory(mark = renderID) {
     const rows = await api("clean/history");
     if (!live()) return;
     const files = (rows || []).filter((row) => typeof row.id === "string" && /^[a-f0-9]{32}$/.test(row.id));
-    history.replaceChildren(...(files.length ? files.map(({ id, mode, count, seconds, audioName }) =>
+    history.replaceChildren(...(files.length ? files.map(({ id, mode, count, seconds, audioName, sampleRate, secondary }) =>
       el("article", { className: "clean-result" },
         el("h3", {}, cleanModes[mode] || "清理完成"),
-        hint(count + " 段 · " + Number(seconds).toFixed(1) + " 秒"),
-        box("history-actions",
-          el("audio", { controls: true, preload: "none", src: cleanAudioURL(id), "aria-label": "試聽清理結果 " + id.slice(0, 8) }),
-          exportFile("匯出 WAV",cleanAudioURL(id)+"?download=1","去除雜聲_"+exportPart(cleanModes[mode]||mode,"清理")+"_"+exportPart(audioName,"錄音"),".wav"),
-        ),
+        hint(count + " 段 · " + Number(seconds).toFixed(1) + " 秒 · " + Number(sampleRate)/1000 + " kHz"),
+        ...(secondary ? [["",secondary==="speaker-2"?"說話人 1":"人聲"],[secondary,secondary==="speaker-2"?"說話人 2":"背景"]] :
+          [["",cleanModelTasks.uvr.includes(mode)?"人聲":"清理結果"]]).map(([track,label])=>{
+          const url=cleanAudioURL(id), query=track?"&track="+encodeURIComponent(track):"";
+          return box("history-actions", hint(label),
+            el("audio", { controls: true, preload: "none", src: url+(track?"?track="+encodeURIComponent(track):""), "aria-label": "試聽"+label }),
+            exportFile("匯出"+label+" WAV",url+"?download=1"+query,
+              "去除雜聲_"+exportPart(cleanModes[mode]||mode,"清理")+"_"+exportPart(audioName,"錄音")+(secondary?"_"+label:""),".wav"));
+        }),
       ),
     ) : [hint("完成清理後，可在這裏試聽和下載 WAV。")]));
   } catch (e) {
@@ -522,44 +588,48 @@ function cleaning() {
       cleanStatus();
     },
   });
-  const mode = cleanPicker(cleanModes, cleanMode, (v) => { cleanMode = v; }, "clean-mode");
+  const options = Object.fromEntries(cleanModelTasks[cleanModel()].map(k=>[k,cleanModes[k]]));
+  let mode;
+  if(cleanModel()==="vr"){
+    const explanation=hint(cleanHelp[cleanMode]);
+    const change=()=>{cleanMode=vrReverb?"uvr-vr-dereverb":"uvr-vr-deecho";
+      explanation.textContent=vrEcho||vrReverb?cleanHelp[cleanMode]:"至少剔選一項。"; cleanStatus();};
+    const toggle=(id,label,value,set)=>el("label",{className:"row"},
+      el("input",{type:"checkbox",id,checked:value,onchange:e=>{set(e.target.checked);change();}}),label);
+    mode=box("stack",toggle("vr-deecho","去回聲",vrEcho,v=>{vrEcho=v;}),
+      toggle("vr-dereverb","去混響（亦會抑制回聲）",vrReverb,v=>{vrReverb=v;}),
+      explanation,hint("兩項都剔選時只跑一次組合模型，唔會重複處理同一段聲音。"));
+  } else mode = Object.keys(options).length === 1 ? hint(cleanHelp[cleanMode]) :
+    cleanPicker(options, cleanMode, (v) => { cleanMode = v; render(); studioControls.focus("clean-mode"); }, "clean-mode");
+  const separate = cleanMode === "mossformer-ss";
   const gap = el("input", {
     type: "number", id: "clean-gap", min: "0", max: String(cleanMaxGap), step: "1", value: cleanGap,
     "aria-describedby": "clean-length",
     oninput: (e) => { cleanGap = e.target.value; cleanStatus(); },
   });
-  $("work").replaceChildren(
-    box("grid",
-      card("加入錄音",
-        field("匯入錄音（可選多個）", upload),
-        field("已存參考錄音", picker),
-        el("p", { id: "clean-refs-info", className: "hint", role: "status" }),
-        el("div", { id: "clean-reference-preview", className: "clean-preview" }),
-        btn("加入所選錄音", () => {
-          const clip = cleanChoices.get(cleanChoice);
-          if (!clip || cleanEditLocked() || cleanQueue.length >= cleanMaxClips) return;
-          cleanQueue.push(clip);
-          drawCleanQueue();
-        }, { id: "clean-add" }),
-      ),
-      card("清理及合併",
-        mode,
-        hint("清理和訓練流程統一輸出 32 kHz WAV。"),
-        field("段與段之間的間隔（毫秒）", gap),
-        hint("最多 24 段；合併後連間隔最長 180 秒。"),
-        el("p", { id: "clean-length", className: "hint", role: "status" }),
-        btn("開始清理", startClean, { id: "clean-run", className: "primary" }),
-      ),
-    ),
-    card("清理次序",
-      el("p", { id: "clean-queue-empty", className: "hint" }, "先匯入錄音 或加入已存錄音。順序會用於合併。"),
-      el("ol", { id: "clean-queue", className: "clean-queue", "aria-label": "待清理錄音次序" }),
-      el("div", { id: "clean-asr-work" }),
-    ),
-    card("清理歷史",
-      el("div", { id: "clean-history-content", "aria-live": "polite" }, hint("正在讀取清理歷史…")),
-    ),
-  );
+  const inputCard=pageDesk.tile("01","加入錄音","拖入多個檔案，或揀已有嘅參考錄音。",
+    pageDesk.fileWell(upload,"匯入錄音（可選多個）","WAV · MP3 · MP4 · M4A · AAC · MOV"),
+    field("已存參考錄音",picker),
+    el("p",{id:"clean-refs-info",className:"hint",role:"status"}),
+    box("clean-preview"),
+    btn("加入所選錄音",()=>{
+      const clip=cleanChoices.get(cleanChoice);
+      if(!clip||cleanEditLocked()||cleanQueue.length>=cleanMaxClips)return;
+      cleanQueue.push(clip);drawCleanQueue();
+    },{id:"clean-add"}));
+  inputCard.querySelector(".clean-preview").id="clean-reference-preview";
+  const setup=pageDesk.tile("02",cleanModels[cleanModel()]+"設定","按清理模型顯示可用選項。",mode,
+    ...(separate?[hint("每次揀一段雙人錄音，完成後可逐軌試聽及匯出。")]:[
+      field("段與段之間的間隔（毫秒）",gap),hint("最多 24 段；合併後連間隔最多 180 秒。")]),
+    el("p",{id:"clean-length",className:"hint",role:"status"}),
+    btn("開始清理",startClean,{id:"clean-run",className:"primary"}));
+  const queue=pageDesk.tile("03","清理次序","試聽原音、調整合併次序，或者先辨識台詞。",
+    el("p",{id:"clean-queue-empty",className:"hint"},separate?"匯入一段雙人對話。":"匯入錄音或加入已存錄音。順序會用於合併。"),
+    el("ol",{id:"clean-queue",className:"clean-queue",role:"list","aria-label":"待清理錄音次序"}),el("div",{id:"clean-asr-work"}));
+  const historyCard=pageDesk.tile("04","清理歷史","按輸出音軌試聽，同原音比較再匯出。",
+    el("div",{id:"clean-history-content","aria-live":"polite"},hint("正在讀取清理歷史…")));
+  const page=pageDesk.layout("clean",box("ws-columns",inputCard,setup),queue,historyCard);
+  $("work").replaceChildren(page);pageDesk.enhance(page);
   drawCleanQueue();
   loadCleanRefs(realMark);
   loadCleanHistory(realMark);
@@ -646,7 +716,7 @@ function asrPaint(ctx) {
   const bound = ctx.view;
   if (!bound) return;
   if (bound.text.value !== ctx.text) bound.text.value = ctx.text;
-  if (bound.language.value !== ctx.language) bound.language.value = ctx.language;
+  if (bound.language.value !== ctx.language) { bound.language.value = ctx.language; studioControls.sync(bound.language); }
   bound.status.textContent = ctx.message || (!ctx.reference ? "先匯入或選擇參考錄音。" : "");
   bound.retry.disabled = !ctx.reference || ctx.pending;
   bound.apply.hidden = !ctx.suggestion;
@@ -746,6 +816,7 @@ function drawCleanASR() {
   const ctx = asrContext("clean|" + clip.id, { reference: clip.id, language: "auto" });
   panel.replaceChildren(el("h3", {}, "辨識：" + clip.name),
     asrPanel("clean-asr", ctx, { hint: "逐字稿只供校對，不會改變清理或合併作業。" }));
+  pageDesk.enhance(panel);
 }
 
 let ttsSwitching=false;
@@ -792,242 +863,11 @@ async function confirmSTSResident() {
   const current=await api("tts/resident");
   if(current.busy)throw Error("請等目前作業完成。");
   if(!current.id || current.kind==="sts"&&current.engine===sts.model)return "";
-  return window.confirm("目前常駐："+residentName(current)+"。先停止佢，再使用所選 STS 模型？") ? current.id : null;
+  const confirmed=await studioControls.confirm("切換常駐模型？",
+    "目前常駐："+residentName(current)+"。確認後先停止佢，再使用所選 STS 模型。","切換模型");
+  return confirmed?current.id:null;
 }
-function ttsResidentPanel(target){
-  const status=el("p",{role:"status",id:"tts-resident-status"},"正在讀取常駐模型…");
-  const start=btn("開始啟動 TTS 模型",async()=>{
-    start.disabled=true;
-    try{await startResidentTTS(target)}finally{if(status.isConnected)refresh()}
-  });
-  const stop=btn("停止 TTS 模型",async()=>{
-    const p=await api("tts/resident");
-    if(p.kind==="tts")await api("tts/stop","POST",{id:p.id});
-    if(status.isConnected)refresh();
-  },{disabled:true});
-  async function refresh(){
-    try{
-      const p=await api("tts/resident");
-      status.textContent=p.id?"常駐中："+residentName(p):p.busy?"正在處理作業。":"目前無常駐模型。";
-      stop.disabled=p.kind!=="tts"||p.busy;
-    }catch(e){status.textContent=e.message}
-    start.disabled=false;
-  }
-  refresh();
-  return box("stack",status,box("actions",start,stop));
-}
-function synthesis() {
-  const k = draft.engine,
-    settings = d(),
-    engine = engines[k];
-  const mode = selectedMode(engine, settings.mode);
-  function update(key, v) {
-    settings[key] = v;
-    changed();
-  }
-  const script = area(
-    "text",
-    draft.text || "",
-    "輸入要生成的台詞，例如「今晚八點半喺旺角站等。」",
-    (v) => {
-      draft.text = v;
-      changed();
-    },
-  );
-  script.maxLength = 10000;
-  const modes = Object.fromEntries(
-    engine.modes.map(({ id, label }) => [id, label]),
-  );
-  const modeCtrl = select(
-    modes,
-    mode.id,
-    (v) => {
-      update("mode", v);
-      render();
-    },
-    "mode",
-  );
-  const speed = select(
-    {
-      0.5: "0.5 ×",
-      0.75: "0.75 ×",
-      1: "1.0 ×",
-      1.25: "1.25 ×",
-      1.5: "1.5 ×",
-      2: "2.0 ×",
-    },
-    String(settings.speed || 1),
-    (v) => update("speed", Number(v)),
-    "speed",
-  );
-  const ref = el("input", {
-    type: "file",
-    id: "reference",
-    accept: mediaAccept,
-    onchange: async (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      const upload = ++referenceMutation;
-      try {
-        const res = await api("reference", "POST", file);
-        if (upload !== referenceMutation || draft.engine !== k || panel() !== "synth" ||
-          !selectedMode(engines[k], settings.mode).reference) return;
-        const chosen = speakerASR(k, settings).language;
-        replaceReference(res.id, file.name);
-        settings.refLang = chosen;
-        settings.refLangFor = res.id;
-        const asr = speakerASR(k, settings);
-        asr.language = chosen;
-        recognizeReference(asr);
-        persist();
-        render();
-      } catch (err) {
-        if (upload === referenceMutation && draft.engine === k && panel() === "synth") notice(err);
-      }
-    },
-  });
-  const source = [];
-  const right = [box("row", field("工作模式", modeCtrl), ...(engine.speed ? [field("語速", speed)] : []))];
-  const gptModel = k === "gpt-sovits" ? gptVariant(settings,engine) : "";
-  if (k === "gpt-sovits" && engine.variants.length > 1) {
-    right.push(field("GPT-SoVITS 基礎版本", select(Object.fromEntries(engine.variants.map(v=>
-      [v,variantName(v)+(engine.availableVariants?.includes(v)?"":"（未就緒）")])),gptModel,
-      v=>{update("variant",v);render();},"gpt-variant")));
-  }
-  if (gptModel) {
-    const selected = selectedTrainedModel(settings,gptModel);
-    right.push(
-      field("GPT-SoVITS 模型", select(modelOptions(variantName(gptModel)+" 基礎模型", selected, gptModel), selected, (id) => {
-        settings.modelVoice = draft.voiceId || "";
-        update("modelProject", id);
-        render();
-      }, "trained-model")),
-      box("actions",
-        btn("匯入微調模型 ZIP", () => showModelImport(model => {
-          settings.modelVoice = draft.voiceId || "";
-          update("modelProject", model.id);
-          persist();
-        })),
-        ...(selectedVoice() && selected && !selectedVoice().modelProjects?.includes(selected) ? [
-          btn("將所選模型加入此角色", async () => {
-            const voice = selectedVoice();
-            const updated = await api("profiles/"+voice.id,"PUT",{...voice,modelProjects:[...(voice.modelProjects||[]),selected]});
-            voices = voices.map(item=>item.id===updated.id?updated:item);
-            render();
-            notice("已連結「"+updated.name+"」；可在聲音庫設定預設模型。");
-          })
-        ] : [])),
-    );
-  }
-  if (mode.reference) {
-    if (voices.length)
-      source.push(field("角色", select(
-        { "": "單次錄音", ...Object.fromEntries(voices.map((voice) => [voice.id, voice.name])) },
-        draft.voiceId || "",
-        (value) => {
-          const voice = voices.find((item) => item.id === value);
-          if (voice) {
-            useVoice(voice);
-            const asr = speakerASR(k, settings);
-            if (!asr.text && !asr.requested && !asr.manual) recognizeReference(asr);
-          } else replaceReference("", "");
-          persist();
-          render();
-        },
-        "voice",
-      )));
-    if (voices.length) source.push(box("voice-choices",...voices.map(voice=>{
-      const b=btn("",()=>{useVoice(voice);const asr=speakerASR(k,settings);if(!asr.text&&!asr.pending&&!asr.manual)recognizeReference(asr);persist();render()},
-        {"aria-pressed":String(draft.voiceId===voice.id),"aria-label":"選擇角色 "+voice.name,title:voice.name,className:"voice-choice"});
-      b.append(avatarIcon(voice),el("span",{},voice.name));return b;
-    })));
-    source.push(field("參考錄音", el("span", { className: "filebtn" }, ref)));
-    if (engine.minReference)
-      source.push(hint(`使用 ${engine.minReference} 至 ${engine.maxReference} 秒的單人錄音。`));
-    else if (engine.maxReference)
-      source.push(hint(`使用最多 ${engine.maxReference} 秒的清晰單人錄音。`));
-    if (draft.reference)
-      source.push(
-        el("p", { className: "file-name" }, draft.referenceName || "已匯入錄音"),
-        el("audio", {
-          controls: true,
-          preload: "metadata",
-          src: "/api/reference/" + draft.reference,
-        }),
-      );
-  }
-  if (mode.reference && draft.reference)
-    source.push(asrPanel("reference-asr", speakerASR(k, settings), {
-      textID: "transcript", languageID: "refLang",
-      textLabel: "參考逐字稿",
-      hint: mode.transcript ? "" : "此模式只用參考音訊；逐字稿只供查看與校對。",
-    }));
-  else if (mode.reference) source.push(hint("匯入錄音後，可揀語言並自動辨識逐字稿。"));
-  if (mode.instruction || mode.style)
-    right.push(
-      field(
-        mode.id === "design" ? "聲線描述" : mode.emotion === "text" ? "情緒描述" : "講法指示",
-        area(
-          "instruction",
-          settings.instructions?.[mode.id] ?? settings.instruction ?? "",
-          "例如：請用廣東話，節奏稍慢，像跟朋友聊天。",
-          (v) => {
-            settings.instructions ||= {};
-            settings.instructions[mode.id] = v;
-            changed();
-          },
-        ),
-      ),
-    );
-  if (mode.speaker)
-    right.push(field("預設聲線", select(
-      Object.fromEntries(engine.speakers.map((name) => [name, name])),
-      settings.speaker || engine.speakers[0], (value) => update("speaker", value), "speaker",
-    )));
-  if (mode.emotion) right.push(...emotionFields(mode.emotion, settings, update));
-  if (mode.languages) {
-    const options = Object.fromEntries(engine.languageOptions.map((id) => [id, lang[id]]));
-    right.push(
-      box(
-        "row",
-        field(
-          "台詞語言",
-          select(
-            options,
-            options[settings.language] ? settings.language : engine.languageOptions[0],
-            (v) => update("language", v),
-            "language",
-          ),
-        ),
-      ),
-    );
-  }
-  const controls = box(
-    "actions",
-    btn("試讀第一句", () => submit(true), { className: "run" }),
-    btn("生成全文", () => submit(false), { className: "primary run" }),
-  );
-  const gap=field("段落停頓（ms）",el("input",{type:"number",min:0,max:5000,value:settings.splitGapMs??150,onchange:e=>update("splitGapMs",Number(e.target.value))}));
-  gap.hidden=!!settings.splitSeparate;
-  const splitFields = box("row",
-    field("每段最多字數", el("input", { type:"number", min:20, max:2000, value:settings.splitAt || 160, onchange:e=>update("splitAt", Number(e.target.value)) })),
-    gap,field("合併輸出",el("input",{type:"checkbox",checked:!settings.splitSeparate,onchange:e=>{update("splitSeparate",!e.target.checked);gap.hidden=!e.target.checked}})));
-  splitFields.hidden = !settings.splitEnabled;
-  const splitting=el("label",{className:"dataset-option"},el("input",{type:"checkbox",checked:!!settings.splitEnabled,onchange:e=>{update("splitEnabled", e.target.checked);splitFields.hidden=!e.target.checked;}}),"切分生成");
-  const left = card("2 · 朗讀台詞", field("要讀出的文字", script), el("details",{},el("summary",{},"切分及輸出設定"),splitting,splitFields), box("studio-generate",el("strong",{},"3 · 生成"),controls));
-  if (!canRun(engine, mode, gptModel || mode.variant))
-    left.append(
-      box(
-        "actions",
-        hint(gptModel || mode.variant ? "合成前請先連接 " + variantName(gptModel || mode.variant) + " 模型。" : "合成前請先連接引擎。"),
-        btn("前往模型管理", () => setTab("models")),
-      ),
-    );
-  const setup=card("1 · 角色及參考",...(source.length?source:[hint("呢個模式毋須參考錄音。可喺右邊調整所需設定。")]));
-  const inspector=card("引擎設定",hint(variantName(gptModel || mode.variant)||engine.variants.map(variantName).join(" · ")),...right,
-    el("details",{open:true},el("summary",{},"常駐及停止模型"),ttsResidentPanel(selectedTTS(k,settings,engine,mode))));
-  $("work").replaceChildren(box("studio-editor",box("stack studio-main",setup,left),box("studio-inspector",inspector)));
-}
+function synthesis() { synthDesk.render(); }
 function emotionFields(kind, settings, update, options = {}) {
   const fields = [];
   if (kind === "audio") {
@@ -1121,115 +961,7 @@ async function submit(preview) {
   currentJob = await api("synthesize", "POST", payload);
   showJob();
 }
-function voiceLibrary() {
-  const list = card(
-    "角色",
-    btn("新增角色", () => {
-      editingVoice = {
-        name: "",
-        reference: draft.reference || "",
-        transcript: speakerASR(draft.engine, d()).text,
-        language: speakerASR(draft.engine, d()).language,
-      };
-      render();
-    }, { className: "primary" }),
-  );
-  for (const voice of voices) {
-    list.append(box(
-      "stack",
-      el("h3", {className:"voice-title"}, avatarIcon(voice), voice.name),
-      el("audio", { controls: true, preload: "none", src: "/api/reference/" + voice.reference }),
-      box("actions",
-        btn("使用", () => {
-          useVoice(voice);
-          setTab("synth");
-        }),
-        btn("編輯", () => { editingVoice = { ...voice }; render(); }),
-      ),
-    ));
-  }
-  if (!editingVoice) {
-    $("work").replaceChildren(list);
-    return;
-  }
-  const voice = editingVoice;
-  const upload = el("input", {
-    type: "file", accept: mediaAccept,
-    onchange: async (event) => {
-      const file = event.target.files[0];
-      if (!file) return;
-      const upload = ++voiceUploadTicket;
-      try {
-        const ref = await api("reference", "POST", file);
-        if (upload !== voiceUploadTicket || editingVoice !== voice || panel() !== "voices") return;
-        if (ref.id !== voice.reference) voice.transcript = "";
-        voice.reference = ref.id;
-        recognizeReference(profileASR(voice));
-        render();
-      } catch (err) {
-        if (upload === voiceUploadTicket && editingVoice === voice && panel() === "voices") notice(err);
-      }
-    },
-  });
-  const edit = card(
-    voice.id ? "編輯角色" : "新增角色",
-    field("名稱", el("input", {
-      type: "text", value: voice.name, maxLength: 80,
-      oninput: (event) => { voice.name = event.target.value; },
-    })),
-    field("參考錄音", el("span", { className: "filebtn" }, upload)),
-    field("角色頭像（JPEG／PNG）",box("avatar-picker",avatarIcon(voice),el("input",{type:"file",accept:".png,.jpg,.jpeg",onchange:async(event)=>{
-      const f=event.target.files[0];if(!f)return;
-      try{const v=await api("avatars","POST",f);if(editingVoice===voice){voice.avatar=v.id;render()}}catch(e){notice(e)}
-    }}),voice.avatar?btn("移除頭像",()=>{delete voice.avatar;render()}):el("span"))),
-    ...(voice.reference ? [el("audio", {
-      controls: true, preload: "metadata", src: "/api/reference/" + voice.reference,
-    })] : []),
-    asrPanel("voice", profileASR(voice)),
-    profileModelControls(voice),
-    box("actions",
-      btn("儲存角色", async () => {
-        const saved = await api(voice.id ? "profiles/" + voice.id : "profiles", voice.id ? "PUT" : "POST", voice);
-        voices = await api("profiles");
-        if (draft.voiceId === saved.id) {
-          useVoice(saved);
-          persist();
-        }
-        editingVoice = null;
-        render();
-        notice("角色已儲存。");
-      }, { className: "primary" }),
-      btn("取消", () => { editingVoice = null; render(); }),
-    ),
-  );
-  if (voice.id) edit.append(btn("移除角色", async () => {
-    if (!window.confirm("移除「" + voice.name + "」？已儲存錄音和歷史仍可使用。")) return;
-    await api("profiles/" + voice.id, "DELETE");
-    voices = voices.filter((item) => item.id !== voice.id);
-    if (draft.voiceId === voice.id) {
-      delete draft.voiceId;
-      persist();
-    }
-    editingVoice = null;
-    render();
-  }));
-  $("work").replaceChildren(box("grid", list, edit));
-}
-function profileModelControls(voice) {
-  const keys = [...new Set([voice.modelProject, ...(voice.modelProjects||[])].filter(Boolean))];
-  const attached = {"":"v2Pro 基礎模型"};
-  for (const key of keys) attached[key] = trainedModels.find(m=>m.id===key)?.name || "找不到已連結的模型";
-  const available = trainedModels.filter(m=>!keys.includes(m.id));
-  return box("stack",
-    field("預設 GPT-SoVITS 模型",select(attached,voice.modelProject||"",key=>{voice.modelProject=key;},"voice-trained-model")),
-    ...(keys.length ? keys.map(key=>box("model-binding",el("span",{},attached[key]),
-      btn("解除連結",()=>{voice.modelProjects=keys.filter(x=>x!==key);if(voice.modelProject===key)voice.modelProject="";render();}))) :
-      [hint("此角色未連結微調模型。")]),
-    ...(available.length ? [field("加入另一個微調模型",select(
-      {"":"選擇要加入的模型",...Object.fromEntries(available.map(m=>[m.id,m.name]))},"",key=>{
-        if(key){voice.modelProjects=[...keys,key];render();}
-      },"voice-add-model"))] : []));
-}
+function voiceLibrary(){voiceWorkspaces.library()}
 const upstreamEngineLinks = {
   "gpt-sovits": "https://huggingface.co/lj1995/GPT-SoVITS-windows-package/tree/main",
   cosyvoice3: "https://github.com/FunAudioLLM/CosyVoice",
@@ -1294,8 +1026,7 @@ function models() {
   const root = engine.path;
   const path = el("input", { type: "text", id: "path", placeholder: root });
   const versions = el("div", { className: "stack" });
-  const runtime = card(
-    "引擎",
+  const runtime = pageDesk.tile("01","引擎程式","安裝引擎或選用版本；模型權重分開管理。",
     hint(engine.engineInstalled ? "已找到引擎程式" : "未安裝引擎程式"),
     downloadControl(k, "runtime", "下載引擎"),
     versions,
@@ -1315,7 +1046,7 @@ function models() {
                 await refreshAssets("已切換引擎版本。");
               })] : []),
               ...(pack.managed ? [btn("刪除引擎", async () => {
-                if (!window.confirm("刪除引擎 " + label + "？模型、錄音及紀錄會保留。")) return;
+                if(!await studioControls.confirm("刪除引擎？",label+" 會移除。模型、錄音同紀錄會保留。","刪除引擎"))return;
                 await api("installed-packs/" + k + "/" + pack.id, "DELETE");
                 await refreshAssets("已刪除引擎，錄音、模型及紀錄已保留。");
               })] : []),
@@ -1326,11 +1057,11 @@ function models() {
     })
     .catch((err) => { versions.textContent = err.message; });
 
-  const official = card("官方模型");
+  const official=pageDesk.tile("02","官方模型","逐款安裝、管理同核對本機權重。");
   const installed = api("installed-models/" + k);
   for (const variant of engine.variants) {
     const files = el("div", { className: "stack" });
-    official.append(box("stack",
+    official.append(box("stack ws-model-version",
       el("h3", {}, variantName(variant)),
       hint(engine.availableVariants?.includes(variant) ? "已找到模型檔案" : "未安裝此模型"),
       downloadControl(k, "model", "下載模型", variant),
@@ -1350,6 +1081,7 @@ function models() {
             el("details", {}, el("summary", {}, "模型檔案位置"), el("p", { className: "path" }, item.path)),
           ),
         ));
+        pageDesk.enhance(files);
       })
       .catch((err) => { files.textContent = err.message; });
   }
@@ -1357,8 +1089,7 @@ function models() {
   const manifest = el("input", {
     type: "text", id: "manifest", placeholder: "D:\\Packs\\" + k + "-runtime.json",
   });
-  const localPack = card(
-    "離線匯入",
+  const localPack=pageDesk.tile("","離線匯入","使用已下載嘅封包，唔需要重新下載。",
     hint("支援獨立引擎包、模型包及舊整合包。把清單及分卷放在同一資料夾。"),
     field("JSON 清單完整路徑", manifest),
     btn("校驗並安裝", async () => {
@@ -1368,8 +1099,7 @@ function models() {
     }),
     el("details", {}, el("summary", {}, "下載舊整合包"), downloadControl(k, "", "下載整合包")),
   );
-  const folder = card(
-    "連接現有引擎",
+  const folder=pageDesk.tile("03","連接現有引擎","驗證路徑，再使用已有嘅本機引擎。",
     el("p", { className: "path" }, root),
     field("引擎資料夾", path),
     box("actions",
@@ -1388,7 +1118,7 @@ function models() {
   const trained = [];
   if (k === "gpt-sovits") {
     const v5Path = el("input", {type:"text", id:"gpt-v5-runtime", placeholder:engine.gptV5Path || "D:\\Engines\\GPT-SoVITS-V5"});
-    trained.push(card("連接 GPT-SoVITS V5",
+    trained.push(pageDesk.tile("","連接 GPT-SoVITS V5","同 v2Pro 分開安裝及運行。",
       hint(engine.gptV5Installed ? "已連接獨立 V5 引擎。唔會取代 v2Pro。" : "V5 Turbo 同 V5 Dev 用獨立引擎。連接後可下載或使用已校驗權重。"),
       ...(engine.gptV5Path?[el("p",{className:"path"},engine.gptV5Path)]:[]),
       field("V5 引擎資料夾",v5Path),box("actions",
@@ -1403,8 +1133,7 @@ function models() {
         })]:[]))));
   }
   if (k === "gpt-sovits") {
-    trained.push(card(
-      "微調模型",
+    trained.push(pageDesk.tile("04","微調權重庫","按版本匯入、下載、改名或移除。",
       btn("訓練角色模型", () => setTab("training")),
       btn("匯入微調模型 ZIP", () => showModelImport()),
       ...(trainedModels.length ? trainedModels.map((model) => box("stack", hint(model.name+" · "+variantName(model.variant||"v2Pro")),
@@ -1418,7 +1147,7 @@ function models() {
           }
         }),
         btn("刪除微調模型", async () => {
-          if (!window.confirm("刪除「" + model.name + "」的生成權重與訓練檢查點？專案、素材及紀錄會保留。")) return;
+          if(!await studioControls.confirm("刪除微調權重？","「"+model.name+"」嘅權重同訓練檢查點會移除；專案、素材同紀錄會保留。","刪除權重"))return;
           await api("trained-models/" + model.id, "DELETE");
           await refreshAssets("已刪除微調權重，專案及素材已保留。");
         })),
@@ -1426,62 +1155,62 @@ function models() {
       btn("重新偵測微調模型", () => refreshAssets("已重新偵測微調模型。")),
     ));
   }
-  $("work").replaceChildren(box("grid", box("stack", runtime, folder, localPack),
-    box("stack", official, ...trained)));
+  const page=pageDesk.layout("models",box("ws-columns",box("ws-stack",runtime,official),box("ws-stack",folder,localPack,...trained)));
+  $("work").replaceChildren(page);pageDesk.enhance(page);
 }
 
 async function storageSettings() {
   const mark = renderID;
-  const about=card("關於 TimbreDeck",hint(studioBuild ?
+  const about=pageDesk.tile("","關於 TimbreDeck","本機安裝版本。",hint(studioBuild ?
     "版本 "+studioBuild.version+" · 建置 "+studioBuild.id : "啟動程式未回報建置資料。"));
-  const choice=card("工作室偏好",
+  const choice=pageDesk.tile("02","操作與辨識","設定減少動效同預設辨識模型。",
     trainingToggle("減少介面動效及視差",!!draft.reduceMotion,v=>{
       draft.reduceMotion=v;
       document.body.dataset.motion=v?"reduce":"system";
       if(v)$("work").getAnimations().forEach(a=>a.cancel());
-      scheduleDepth();changed();
+      scheduleDepth();applyStudioDesign();changed();
     }),
     field("預設辨識模型",asrModelPicker(saveASRChoice)),
     btn("重新偵測模型",async()=>{asrOptions=await api("asr/models");render()}));
-  $("work").replaceChildren(choice,about,hint("正在讀取錄音…"));
+  const library=box("ws-storage-list",hint("正在讀取儲存空間…"));
+  const desk=pageDesk.layout("storage",box("ws-columns",pageDesk.appearance(),box("ws-stack",choice,about)),library);
+  $("work").replaceChildren(desk);pageDesk.enhance(desk);applyStudioDesign();
   try {
     const [unused, outputs, exports] = await Promise.all([api("unused-recordings"), api("history"), api("archives")]);
-    if (mark !== renderID) return;
+    if (mark !== renderID||!library.isConnected) return;
     const refresh = async (message) => {
       if (panel() === "storage") {
         await storageSettings();
         notice(message);
       }
     };
-    const reference = card(
-      "未使用的參考錄音",
+    const reference=pageDesk.tile("","未使用的參考錄音","只列出目前並未用到嘅參考檔。",
       hint("草稿、角色、訓練及歷史用到的參考錄音會保留。"),
       ...(unused.length ? unused.map((item) => box("stack",
         el("audio", { controls: true, preload: "none", src: "/api/reference/" + item.id }),
         box("actions", hint((item.bytes / 1e6).toFixed(2) + " MB"),
           btn("刪除參考錄音", async () => {
-            if (!window.confirm("永久刪除這段未使用的參考錄音？")) return;
+            if(!await studioControls.confirm("永久刪除參考錄音？","只會移除此未使用嘅檔案。","刪除錄音"))return;
             await api("unused-recordings/" + item.id, "DELETE");
             await refresh("已刪除參考錄音。");
           })),
       )) : [hint("沒有可清理的參考錄音。")]),
     );
     const files = outputs.filter((output) => output.audioAvailable);
-    const generated = card(
-      "已生成的錄音",
+    const generated=pageDesk.tile("","已生成的錄音","可先試聽，再揀要移除嘅 WAV。",
       hint("刪除 WAV 後，歷史仍保留台詞、模型和合成設定。"),
       ...(files.length ? files.map((item) => box("stack",
         hint(item.input.text),
         el("audio", { controls: true, preload: "none", src: "/api/audio/" + item.id }),
         box("actions", btn("刪除生成 WAV", async () => {
-          if (!window.confirm("永久刪除這段 WAV？合成紀錄會保留。")) return;
+          if(!await studioControls.confirm("永久刪除 WAV？","音檔會移除，合成紀錄會保留。","刪除 WAV"))return;
           await api("audio/" + item.id, "DELETE");
           historySelection.delete(item.id);
           await refresh("已刪除 WAV，合成紀錄已保留。");
         })),
       )) : [hint("沒有已生成的錄音。")]),
     );
-    const archive=card("一鍵打包及清理",
+    const archive=pageDesk.tile("03","一鍵打包及清理","先保留一份校驗過嘅封存，再釋放原檔空間。",
       hint("封存生成 WAV、分段 ZIP、去噪輸出和已製作的訓練集。ZIP 先寫到本機並逐檔校驗，再移除已封存的原檔；參考音、草稿、角色和微調權重不動。封存仍佔磁碟空間，可移往其他磁碟。"),
       btn("打包輸出並清理",async()=>{
         const plan=await api("archives/plan");
@@ -1496,20 +1225,13 @@ async function storageSettings() {
       },{className:"primary"}),
       ...(Array.isArray(exports)?exports:[]).slice().reverse().map(x=>box("actions",hint(x.count+" 個檔案 · "+(x.bytes/1048576).toFixed(1)+" MiB"),
         exportFile("下載 "+x.name,"/api/archives/"+x.id,x.name.replace(/\.zip$/i,""),".zip"))));
-    $("work").replaceChildren(choice,about,archive,box("grid", reference, generated));
-  } catch (err) {
-    if (mark === renderID) $("work").replaceChildren(hint(err.message));
+    library.replaceChildren(archive,box("ws-columns",reference,generated));pageDesk.enhance(library);
+  } catch(err){
+    if(mark===renderID&&library.isConnected)library.replaceChildren(pageDesk.tile("","儲存空間","未能讀取本機記錄。",hint(err.message),
+      btn("重試讀取",storageSettings)));
   }
 }
-function syncSynthesisControls() {
-  const buttons = document.querySelectorAll(".run");
-  if (!buttons.length) return;
-  const engine = engines[draft.engine], mode = selectedMode(engine, d().mode);
-  const busy = ["running", "cancelling"].includes(currentJob?.status);
-  const asr = mode.transcript ? speakerASR(draft.engine, d()) : null;
-  const waiting = asr?.pending && !asr.text;
-  buttons.forEach((button) => { button.disabled = busy || !canRun(engine, mode, draft.engine==="gpt-sovits"?gptVariant(d(),engine):mode.variant) || waiting; });
-}
+function syncSynthesisControls() { synthDesk.syncControls(); }
 const jobIsland={key:"",dismissed:"",resident:null};
 function showJob() {
   syncSynthesisControls();
@@ -1561,6 +1283,8 @@ function showJob() {
     progress.removeAttribute("value");
     $("job-count").textContent="";
   }
+  synthDesk.updateJob(j,resident);
+  voiceWorkspaces.stsState(j,resident);
 }
 async function poll() {
   if(studioExited) return;
@@ -1581,6 +1305,7 @@ async function poll() {
       if(j?.status==="done" && ["synthesis","sts"].includes(j.kind) && panel()==="history") history(j.id);
       onSTSJob(j);
     }
+    playStudioJobCue(j);pushCutterDesign();
     showJob();
   }catch(e){if(!studioExitPending && !studioExited) notice("與本機工作室嘅連線中斷，請確認啟動程式仍在執行。")}
   if(!studioExited)setTimeout(poll,1200);
@@ -1609,68 +1334,7 @@ function stsStatus(message){
   sts.message=message;
   if($("sts-audio-status"))$("sts-audio-status").textContent=message;
 }
-function drawSTS(){
-  const slots=[["source","來源錄音 · 1–25 秒"],["reference","目標音色參考 · 2–20 秒"]];
-  if(!sts.models&&!sts.catalogPending){
-    sts.catalogPending=true;
-    api("sts/models").then(rows=>{sts.models=rows;if(arenaOpen==="sts")drawSTS()})
-      .catch(err=>{stsStatus("未能讀取 STS 模型："+err.message)})
-      .finally(()=>{sts.catalogPending=false});
-  }
-  const model=sts.models?.find(x=>x.id===sts.model);
-  const ready=model?.ready??(sts.model==="cosyvoice3"&&engines.cosyvoice3?.ready);
-  const micReady=model?.mic??sts.model==="cosyvoice3";
-  const selection=select(Object.fromEntries((sts.models||Object.entries(stsNames).map(([id,name])=>({id,name})))
-    .map(x=>[x.id,x.name+(x.ready===false?" · 未就緒":"")])),sts.model,value=>{
-      if(sts.running||sts.loading||sts.warming||mic)return;
-      stopSTSPreview();sts.model=value;sts.message="";sts.warmMessage="";sts.job=null;sts.result=null;drawSTS();
-    });
-  selection.id="sts-model";
-  selection.disabled=!!(mic||sts.running||sts.loading||sts.warming);
-  const isSeed=sts.model==="seed-vc-tiny";
-  const seedMode=()=>field("Seed-VC 錄音模式",select({"whole":"整段轉換","realtime":"原生即時分幀（300 ms）"},
-    sts.seedStreaming?"realtime":"whole",value=>{
-      sts.seedStreaming=value==="realtime";drawSTS();
-    },"sts-seed-mode"));
-  const role=select({"":"自選參考檔",...Object.fromEntries(voices.map(v=>[v.id,v.name]))},
-    sts.voiceId||"",value=>{
-      if(mic||sts.running||sts.loading||sts.warming)return;
-      sts.voiceId=value;
-      const picked=voices.find(v=>v.id===value);
-      sts.reference=picked?{id:picked.reference,name:picked.name,seconds:picked.seconds}:null;
-      sts.result=null;sts.job=null;drawSTS();
-    },"sts-role");
-  role.disabled=!!(mic||sts.running||sts.loading||sts.warming);
-  const inputs=slots.flatMap(([key,name])=>[
-    field(name,el("input",{id:"sts-"+key,type:"file",accept:mediaAccept,disabled:!!(mic||sts.running||sts.loading||sts.warming),onchange:async(e)=>{
-      const f=e.target.files[0];if(!f)return;
-      sts.loading=true;drawSTS();
-      try{const data=await api("reference","POST",f);sts[key]={...data,name:f.name};if(key==="reference")sts.voiceId="";sts.result=null;sts.job=null;stsStatus("")}
-      catch(err){stsStatus(err.message)}finally{sts.loading=false;if(arenaOpen==="sts")drawSTS()}
-    }})),
-    ...(sts[key]?[hint(sts[key].name+(Number.isFinite(sts[key].seconds)?" · "+sts[key].seconds.toFixed(2)+" 秒":"")),
-      el("audio",{controls:true,preload:"none",src:"/api/reference/"+sts[key].id})]:[])
-  ]);
-  $("work").replaceChildren(box("grid",
-    card("來源與目標音色",field("角色參考",role),...inputs,hint("不轉字，也不從文字重新朗讀。每次只轉換一段已匯入的來源錄音。")),
-    card("轉換與試聽",field("STS 模型",selection),...(isSeed&&micReady&&!mic&&!sts.running?[seedMode()]:[]),
-      hint((model?.summary||"")+(ready?(isSeed&&!sts.seedStreaming
-        ?" 完成整段轉換後可試聽及下載 WAV。":" 首段音訊可試聽；完成後可下載完整 WAV。")
-        :sts.model==="cosyvoice3"?" 請先在「模型管理」連接引擎及模型。":" 此模型未完成安裝及驗證。")),
-      box("actions",btn("開始啟動 STS 模型",warmSTSMic,{disabled:!ready||!!mic||!!sts.warming||!!sts.running})),
-      btn("停止 STS 模型",unloadSTSMic,{disabled:!!sts.warming||!!sts.running}),
-      hint(sts.warmMessage||"手動啟動會預熱並保持常駐；可隨時停止。切換常駐模型前會詢問。"),
-      el("h3",{},"TimbreDeck STS"),
-      hint(micReady?(isSeed?"Seed-VC 每 300 ms 處理一段，跨段保留上下文。建議先預熱。":"收音與播放可同時進行。")+" 要給其他程式使用，請把輸出選為已安裝的虛擬音訊線。":"此模型只開放錄音轉換；咪高峰尚未驗證。"),
-      btn(mic?"停止咪高峰":"啟動咪高峰",mic?()=>stopMic():openMic,{disabled:!mic&&(!ready||!micReady||!sts.reference||!!sts.warming||!!sts.running)}),
-      ...(micReady?[stsDevices()]:[]),
-      el("p",{id:"sts-mic",role:"status"},sts.micMessage||""),
-      box("actions",btn("開始轉換及試聽",startSTSPreview,{className:"primary",disabled:!!(mic||sts.warming||sts.loading||sts.running||!ready||!sts.source||!sts.reference)}),
-        ...(sts.audio?[btn("停止試聽",()=>{stopSTSPreview();stsStatus("已停止試聽，轉換作業可以繼續。")})]:[])),
-      el("p",{className:"hint",id:"sts-audio-status",role:"status"},sts.message||""),
-      ...(sts.job&&sts.result==="done"?[el("audio",{controls:true,preload:"none",src:"/api/audio/"+sts.job}),
-        exportFile("下載完整 WAV","/api/audio/"+sts.job+"?download=1",outputExportName({input:{engine:sts.model,mode:"voice-convert",audioName:sts.source?.name}}),".wav")]:[]))));
-}
+function drawSTS(){voiceWorkspaces.sts()}
 function stopSTSPreview(){
   sts.abort?.abort();
   sts.audio?.close().catch(()=>{});

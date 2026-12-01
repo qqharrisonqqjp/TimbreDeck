@@ -3,7 +3,7 @@
   try {
     const [state, profiles, models, choices] = await Promise.all([api("state"), api("profiles"), api("trained-models"),api("asr/models").catch(()=>null)]);
     if(choices)asrOptions=choices;
-    $("engine-open").onclick=()=>$("engine-dialog").showModal();
+    synthDesk.mount();
     draft = state.draft;
     studioBuild = state.build || null;
     asrChoice=asrOptions.some(x=>x.id===draft.asrModel&&x.status==="ready")?draft.asrModel:"";

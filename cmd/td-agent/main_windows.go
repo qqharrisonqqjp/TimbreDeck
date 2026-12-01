@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
 type session struct {
@@ -32,6 +33,8 @@ type layout struct {
 	CleanAssets string
 	STSAssets   string
 }
+
+var desktopEntry = "cli" // The portable builder links the GUI entry from the same launcher.
 
 var loop = regexp.MustCompile(`^http://127\.0\.0\.1:[1-9][0-9]{0,4}$`)
 
@@ -135,6 +138,9 @@ func run() int {
 		return 2
 	}
 	args := os.Args[1:]
+	if desktopEntry == "desktop" {
+		args = append([]string{"open-studio"}, args...)
+	}
 	if len(args) > 0 {
 		switch args[0] {
 		case "launcher-info":
@@ -156,6 +162,9 @@ func run() int {
 				e = exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", url).Start()
 			}
 			if e != nil {
+				if desktopEntry == "desktop" && !printOnly {
+					desktopError(e.Error())
+				}
 				_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": false, "error": e.Error()})
 				return 1
 			}
@@ -163,10 +172,10 @@ func run() int {
 			return 0
 		}
 	}
-	file := "td_agent.py"
+	file, operation := "td_agent.py", "cli"
 	inbox, exports := filepath.Join(l.Root, "AI-Inbox"), filepath.Join(l.Root, "AI-Exports")
 	if len(args) > 0 && args[0] == "mcp" {
-		file = "td_mcp.py"
+		file, operation = "td_mcp.py", "mcp"
 		for _, dir := range []string{inbox, exports} {
 			if e := os.MkdirAll(dir, 0700); e != nil {
 				fmt.Fprintln(os.Stderr, e)
@@ -175,11 +184,22 @@ func run() int {
 		}
 		args = append([]string{"--input-root", inbox, "--output-dir", exports}, args[1:]...)
 	}
-	py := filepath.Join(os.Getenv("APPDATA"), "uv", "python", "cpython-3.11-windows-x86_64-none", "python.exe")
-	if !regular(py) {
-		py = "python.exe"
+	worker := filepath.Join(l.Tools, "TimbreDeck-AI-Worker.exe")
+	var c *exec.Cmd
+	if regular(worker) {
+		c = exec.Command(worker, append([]string{operation}, args...)...)
+	} else {
+		// Older developer installs still use the original source-based bridge.
+		if !regular(filepath.Join(l.Tools, file)) {
+			fmt.Fprintln(os.Stderr, "Missing TimbreDeck-AI-Worker.exe. Extract the complete portable ZIP again.")
+			return 1
+		}
+		py := filepath.Join(os.Getenv("APPDATA"), "uv", "python", "cpython-3.11-windows-x86_64-none", "python.exe")
+		if !regular(py) {
+			py = "python.exe"
+		}
+		c = exec.Command(py, append([]string{"-B", "-X", "utf8", filepath.Join(l.Tools, file)}, args...)...)
 	}
-	c := exec.Command(py, append([]string{"-B", "-X", "utf8", filepath.Join(l.Tools, file)}, args...)...)
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 	c.Env = append(os.Environ(), "TD_STUDIO_DATA="+l.Data, "TD_AI_OUTPUT="+exports, "PYTHONUTF8=1", "PYTHONIOENCODING=utf-8")
 	if e = c.Run(); e != nil {
@@ -191,4 +211,11 @@ func run() int {
 	}
 	return 0
 }
+func desktopError(message string) {
+	text := syscall.StringToUTF16Ptr(message)
+	caption := syscall.StringToUTF16Ptr("TimbreDeck")
+	show := syscall.NewLazyDLL("user32.dll").NewProc("MessageBoxW")
+	_, _, _ = show.Call(0, uintptr(unsafe.Pointer(text)), uintptr(unsafe.Pointer(caption)), 0x10)
+}
+
 func main() { os.Exit(run()) }

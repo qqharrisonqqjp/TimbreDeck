@@ -1,0 +1,48 @@
+/* Shared control motion for the voice workspaces. */
+.td-icon{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.td-choice{display:block;min-width:0;max-width:100%}
+button.td-choice-button{
+  width:100%;min-height:39px;padding:7px 9px 7px 12px;display:flex;justify-content:space-between;align-items:center;
+  gap:10px;text-align:start;border-radius:9px;font-size:.83rem;min-width:0;
+  transition:background .16s,border-color .16s,box-shadow .22s;
+}
+.td-choice-value{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.28}
+.td-choice-button .td-icon{width:15px;height:15px;color:var(--accent);transition:transform .25s cubic-bezier(.21,.72,.18,1)}
+.td-choice-button[aria-expanded=true]{background:var(--well);border-color:var(--accent);box-shadow:0 2px 9px var(--shadow)}
+.td-choice-button[aria-expanded=true] .td-icon{transform:rotate(180deg)}
+.td-choice-list{
+  position:fixed;z-index:20;left:0;top:0;min-width:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  border:1px solid var(--line);border-radius:14px;padding:5px;
+  background:color-mix(in srgb,var(--panel) 96%,var(--well));color:var(--ink);
+  box-shadow:0 12px 34px var(--shadow);transform-origin:top left;
+}
+.td-choice-option{
+  display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:37px;
+  border:1px solid transparent;border-radius:8px;padding:6px 9px;font-size:.83rem;line-height:1.32;
+  cursor:pointer;overflow-wrap:anywhere;user-select:none;
+}
+.td-choice-option[aria-selected=true]{font-weight:700;color:var(--accent)}
+.td-choice-option[aria-selected=true] .td-icon{width:15px;height:15px}
+.td-choice-option.is-active{background:var(--wash);color:var(--ink);border-color:var(--line)}
+.td-choice-option[aria-disabled=true]{opacity:.61;cursor:default}
+.td-disclosure > summary{
+  display:flex;justify-content:space-between;align-items:center;gap:8px;cursor:pointer;list-style:none;
+}
+.td-disclosure > summary::-webkit-details-marker{display:none}
+.td-disclosure > summary .td-icon{width:14px;height:14px;margin-left:auto;color:var(--accent);transition:transform .24s cubic-bezier(.21,.72,.18,1)}
+.td-disclosure[open] > summary .td-icon{transform:rotate(180deg)}
+.td-disclosure-content{overflow:hidden;min-width:0}
+.td-disclosure-content>p:first-child{margin-top:7px}
+
+@media (prefers-reduced-motion:reduce){
+  .td-choice-button,.td-choice-button .td-icon,.td-disclosure>summary .td-icon{transition:none!important}
+}
+
+
+.td-confirm{
+  width:min(410px,calc(100vw - 24px));padding:17px;border:1px solid var(--line);border-radius:18px;
+  background:var(--panel);color:var(--ink);box-shadow:0 17px 45px var(--shadow);transform-origin:top left;
+}
+.td-confirm::backdrop{background:color-mix(in srgb,var(--bg) 52%,transparent);backdrop-filter:blur(2px)}
+.td-confirm h2{font-size:1.02rem;margin:0}.td-confirm p{font-size:.83rem;margin:7px 0 15px}
+.td-confirm-actions{display:flex;justify-content:flex-end;gap:7px;flex-wrap:wrap}

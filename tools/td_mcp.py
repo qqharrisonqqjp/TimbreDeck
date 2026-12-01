@@ -26,8 +26,8 @@ LANGUAGES = ["yue", "zh", "en", "ja", "ko"]
 SYNTH_LANGUAGES = LANGUAGES + ["auto", "de", "fr", "ru", "pt", "es", "it"]
 ASR_LANGUAGES = SYNTH_LANGUAGES + ["nl", "ar", "hi", "th", "vi", "id"]
 ENGINES = ["gpt-sovits", "cosyvoice3", "voxcpm2", "indextts2", "qwen3-tts"]
-CLEAN_MODES = ["denoise", "uvr", "both", "mossformer", "lavasr", "lavasr-denoise"]
-DATASET_CLEAN_MODES = [mode for mode in CLEAN_MODES if mode not in ("uvr", "both")]
+CLEAN_MODES = ["denoise", "uvr", "both", "mossformer", "lavasr", "lavasr-denoise", "mossformer-sr", "mossformer-se-sr", "mossformer-ss", "uvr-stems", "uvr-vr-deecho", "uvr-vr-dereverb"]
+DATASET_CLEAN_MODES = [mode for mode in CLEAN_MODES if mode not in ("uvr", "both", "uvr-stems", "mossformer-ss", "uvr-vr-deecho", "uvr-vr-dereverb")]
 MIMES = {".wav": "audio/wav", ".zip": "application/zip"}
 ID_PATTERN = r"^[0-9a-f]{32}$"
 
@@ -85,7 +85,7 @@ TOOLS = [tool(*args, **kwargs) for args, kwargs in [
        "model_project": string(32, pattern=ID_PATTERN), "preview": BOOL,"split_at":number(20,2000,"integer"),
        "split_gap_ms":number(0,5000,"integer"),"separate_parts":BOOL,"asr_model":string(80,pattern=r"^[a-z0-9-]+$")},
       ("engine", "text")), {}),
-    (("clean", "Clean explicitly ordered recordings and export a new 32 kHz WAV. MossFormer masks noise, LavaSR restores bandwidth, lavasr-denoise does both.",
+    (("clean", "Clean explicitly ordered recordings. MossFormer SE denoises, SR restores bandwidth, and SS separates two speakers from a single recording into separate WAVs. UVR requires NVIDIA CUDA; uvr-stems returns two WAVs.",
       {"references": REFS, "mode": enum(CLEAN_MODES), "gap_ms": number(0, 3000, "integer")},
       ("references",)), {}),
     (("dataset", "Prepare explicitly selected training recordings and export ZIP for review. Never starts training.",
@@ -362,7 +362,9 @@ class Server:
         try:
             command = cli_arguments(BY_NAME[name], params.get("arguments", {}), self.config.input_root,
                                     self.config.output_dir)
-            base = [sys.executable, "-B", "-X", "utf8", str(SIBLING), "--timeout", str(self.config.timeout)]
+            base = ([sys.executable, "cli"] if getattr(sys, "frozen", False)
+                    else [sys.executable, "-B", "-X", "utf8", str(SIBLING)])
+            base.extend(["--timeout", str(self.config.timeout)])
             if self.config.url:
                 base.extend(["--url", self.config.url])
             command = base + command

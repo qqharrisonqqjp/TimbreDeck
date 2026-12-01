@@ -56,6 +56,9 @@ type job struct {
 type settings struct {
 	Engine        string                     `json:"engine"`
 	Workspace     string                     `json:"workspace,omitempty"`
+	Theme         string                     `json:"theme,omitempty"`
+	MuteUISounds  bool                       `json:"muteUISounds,omitempty"`
+	UICueVolume   *int                       `json:"uiCueVolume,omitempty"`
 	ReduceMotion  bool                       `json:"reduceMotion,omitempty"`
 	Text          string                     `json:"text"`
 	Reference     string                     `json:"reference"`
@@ -408,6 +411,9 @@ func (s *studio) routes(host string) http.Handler {
 	m.HandleFunc("POST /api/studio/exit", s.requestExit)
 	m.HandleFunc("GET /api/agent/info", s.agentInfo)
 	m.HandleFunc("GET /api/state", s.config)
+	m.HandleFunc("POST /api/cutter/decode", s.cutterMedia)
+	m.HandleFunc("POST /api/cutter/encode/{format}", s.cutterMedia)
+	m.HandleFunc("POST /api/cutter/effect/{effect}", s.cutterMedia)
 	m.HandleFunc("PUT /api/draft", s.config)
 	m.HandleFunc("POST /api/engine", s.setPath)
 	m.HandleFunc("POST /api/reference", s.reference)
@@ -504,7 +510,12 @@ func (s *studio) routes(host string) http.Handler {
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; media-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+
+		policy := "default-src 'self'; media-src 'self' blob:; object-src 'none'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+		if r.URL.Path == "/cutter.html" {
+			policy = "default-src 'self'; media-src 'self' blob:; object-src 'none'; frame-src 'none'; frame-ancestors 'self'; base-uri 'none'"
+		}
+		w.Header().Set("Content-Security-Policy", policy)
 		if r.Method != "POST" || r.URL.Path != "/api/studio/exit" {
 			s.requestGate.RLock()
 			defer s.requestGate.RUnlock()
